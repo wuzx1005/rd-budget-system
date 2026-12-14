@@ -50,6 +50,18 @@ const activeMenu = computed(() => {
   if (route.path.startsWith('/budgets/review')) {
     return '/budgets/review'
   }
+  if (route.path.startsWith('/budgets/adjustment-approval')) {
+    return '/budgets/adjustment-approval'
+  }
+  if (route.path.startsWith('/budgets/adjustments')) {
+    return '/budgets/adjustments'
+  }
+  if (route.path.startsWith('/budgets/audit')) {
+    return '/budgets/audit'
+  }
+  if (route.path.startsWith('/budgets/reconciliation')) {
+    return '/budgets/reconciliation'
+  }
   if (route.path.startsWith('/budgets/entry')) {
     return '/budgets/entry'
   }

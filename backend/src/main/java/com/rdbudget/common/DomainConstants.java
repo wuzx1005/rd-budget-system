@@ -22,6 +22,24 @@ public final class DomainConstants {
 
     public static final List<String> PHASES = List.of("KO-TR4", "TR4-T0", "T0-TR5", "TR5-维护");
     public static final List<String> BEAR_PARTIES = List.of("公司承担", "客户承担");
+    public static final String BEAR_PARTY_COMPANY = "公司承担";
+    public static final String BEAR_PARTY_CUSTOMER = "客户承担";
+
+    public static final String ADJUST_BASELINE = "基线修正";
+    public static final String ADJUST_TRANSFER_OUT = "科目调剂转出";
+    public static final String ADJUST_TRANSFER_IN = "科目调剂转入";
+    public static final String ADJUST_CHANGE = "预算变更";
+    public static final List<String> ADJUST_TYPES =
+            List.of(ADJUST_BASELINE, ADJUST_TRANSFER_OUT, ADJUST_TRANSFER_IN, ADJUST_CHANGE);
+
+    public static final String ADJUST_REQUEST_TRANSFER = "科目调剂";
+
+    public static final String ADJUST_DRAFT = "草稿";
+    public static final String ADJUST_PENDING = "待审批";
+    public static final String ADJUST_APPROVED = "已批准";
+    public static final String ADJUST_REJECTED = "已驳回";
+    public static final List<String> ADJUST_STATUSES =
+            List.of(ADJUST_DRAFT, ADJUST_PENDING, ADJUST_APPROVED, ADJUST_REJECTED);
 
     private DomainConstants() {
     }

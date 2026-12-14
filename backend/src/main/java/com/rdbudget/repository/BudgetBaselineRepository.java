@@ -31,6 +31,21 @@ public interface BudgetBaselineRepository extends JpaRepository<BudgetBaseline, 
             + "where b.projectId = :projectId and b.version = :version group by b.subjectCode")
     List<Object[]> sumBySubject(@Param("projectId") String projectId, @Param("version") Integer version);
 
+    @Query("select coalesce(sum(b.amount), 0) from BudgetBaseline b "
+            + "where b.projectId = :projectId and b.version = :version and b.subjectCode = :subjectCode "
+            + "and b.bearParty = :bearParty")
+    BigDecimal sumSubjectAmountByBearParty(@Param("projectId") String projectId,
+                                           @Param("version") Integer version,
+                                           @Param("subjectCode") String subjectCode,
+                                           @Param("bearParty") String bearParty);
+
+    @Query("select b.subjectCode, coalesce(sum(b.amount), 0) from BudgetBaseline b "
+            + "where b.projectId = :projectId and b.version = :version and b.bearParty = :bearParty "
+            + "group by b.subjectCode")
+    List<Object[]> sumBySubjectAndBearParty(@Param("projectId") String projectId,
+                                            @Param("version") Integer version,
+                                            @Param("bearParty") String bearParty);
+
     @Modifying
     @Query("delete from BudgetBaseline b where b.projectId = :projectId and b.version = :version "
             + "and b.month = :month and b.bearParty = :bearParty")

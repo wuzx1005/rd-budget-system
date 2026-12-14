@@ -40,3 +40,14 @@ export function budgetStatusType(status) {
 export function projectStatusType(status) {
   return PROJECT_STATUS_TYPES[status] || 'info'
 }
+
+export const ADJUST_STATUS_TYPES = {
+  草稿: 'info',
+  待审批: 'primary',
+  已批准: 'success',
+  已驳回: 'danger'
+}
+
+export function adjustmentStatusType(status) {
+  return ADJUST_STATUS_TYPES[status] || 'info'
+}
