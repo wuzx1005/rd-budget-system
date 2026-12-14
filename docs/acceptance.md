@@ -16,9 +16,10 @@
 | `3e92827` | **返工** `docs: update design, demo guide and README for rework` |
 | `32089e0` | **返工** `docs: update test report and acceptance for rework`（本报告与测试报告） |
 | `1e8c3a1` | **返工第 3 轮** `fix: correct project level and customer grade enums`（项目等级/客户等级枚举修正、V3 迁移、前后端与单元测试） |
-| `26364f2` | **返工第 3 轮** `docs: update design, demo guide, test report and acceptance for enum rework`（设计/演示/测试/验收文档 + 浏览器实测证据） |
+| `26364f2` | **返工第 3 轮** `docs: update design, demo guide and test report for project grade enums`（设计/演示/测试文档 + 浏览器实测证据） |
+| `17ff032` | **返工第 3 轮** `docs: update acceptance report for project grade enums`（本报告） |
 
-基线提交：`afd7d7f`（空仓库初始提交）。第 2 轮返工代码提交为 `fd5d443`，文档提交为 `3e92827`、`32089e0`；第 3 轮返工代码提交为 `1e8c3a1`，文档与验收提交见上表及记录本哈希的后续文档提交。
+基线提交：`afd7d7f`（空仓库初始提交）。第 2 轮返工代码提交为 `fd5d443`，文档提交为 `3e92827`、`32089e0`；第 3 轮返工代码提交为 `1e8c3a1`，文档提交 `26364f2`、`17ff032` 及记录本哈希的后续文档提交。
 
 ## 2. 改动文件清单
 
