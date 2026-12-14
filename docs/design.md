@@ -7,7 +7,7 @@
 | 系统名称 | 研发项目预算管理系统（IPD 全周期 · 科目余额管控） |
 | 仓库 | `rd-budget-system` |
 | 主分支 | `main` |
-| 当前迭代 | 迭代 1：工程骨架 + 登录/RBAC + 项目主数据 + 科目字典 + 预算基线（FR-01） |
+| 当前迭代 | 迭代 2：预算调整留痕与审计（FR-04） |
 | 金额规范 | 人民币元，`DECIMAL(14,2)`，页面两位小数 + 千分位 |
 | 时间规范 | 后端 `Asia/Shanghai`；接口日期 `yyyy-MM-dd`，时间 ISO-8601 |
 
@@ -21,12 +21,12 @@
 
 | 迭代 | 范围 |
 | --- | --- |
-| 迭代 1（本轮） | 工程骨架、Docker Compose、Flyway V1、登录/JWT/RBAC、项目主数据、科目字典、预算基线录入→会审→冻结（FR-01）、余额计算服务基础、配置与审计日志 |
-| 迭代 2 | 预算调整留痕（科目间调拨、版本对比） |
+| 迭代 1（已交付） | 工程骨架、Docker Compose、Flyway V1、登录/JWT/RBAC、项目主数据、科目字典、预算基线录入→会审→冻结（FR-01）、余额计算服务基础、配置与审计日志 |
+| 迭代 2（本轮） | 预算调整留痕与审计（FR-04）：三类调整、成对守恒、审批生效、审计检索、对账视图 |
 | 迭代 3 | 费用申请与占用/已发生余额联动 |
 | 迭代 4 | 报表、结算、执行率监控 |
 
-本轮**不做**：预算调整、费用申请、报表、结算、任何外部系统对接。
+本轮**不做**：费用申请、余额展示（费用申请页三要素组件）、报表、结算、任何外部系统对接。
 
 ---
 
@@ -850,7 +850,7 @@ R27001 用于 AC-01-2 / AC-01-3 演示（阶段月份切分为 12 个月分 4 �
 
 ---
 
-## 10. 假设与待确认（本轮）
+## 10. 假设与待确认（迭代 1）
 
 1. 工单附录 A 未逐项给出科目「大类 / 归口 / 是否可控」，按 8.2 表设计，验收时说明。
 2. `version` 以整型存储、界面展示 `V{n}.0`（首次批准即 V1.0，修正版本依次 V2.0…）。
@@ -1135,3 +1135,622 @@ R27001 用于 AC-01-2 / AC-01-3 演示（阶段月份切分为 12 个月分 4 �
 - 实现阶段严格按本基线执行，不重新设计视觉风格；组件与样式统一封装（布局、卡片、状态标签、金额格式化）。
 - 12.8 覆盖迭代 1 全部页面（登录 / 首页 / 项目列表·表单·详情 / 科目字典 / 预算录入 / 预算会审 / 403）。
 - 余额组件（12.4）与余额不足提示（12.5）本轮不实现，迭代 3 按本基线落地。
+
+---
+
+## 13. 迭代 2：预算调整留痕与审计（FR-04）
+
+> 本章为迭代 2 增量设计，叠加在迭代 1 设计之上。技术栈、端口、金额口径、角色、种子账号与 UI/UE 基线（第 12 章）全部沿用，不重新设计。
+
+### 13.1 目标与范围
+
+**目标**：实现预算调整（基线修正 / 科目调剂 / 预算变更）的全程留痕、审批与审计追溯，并交付对账视图，覆盖 FR-04 全部 AC；调整后预算口径与迭代 3 余额公式一致。
+
+**做**：
+
+1. 调整记录表 `budget_adjustment`（append-only：不提供编辑 / 删除接口与 UI）；
+2. 三类调整：基线修正、科目调剂（成对转出 + 转入）、预算变更；
+3. 调整审批流：FINANCE 发起 → FIN_LEAD 审批；仅「已批准」的 delta 计入调整后预算；
+4. 校验：调剂成对守恒、单笔转出 ≤ 转出科目调整后预算 × 20%（`adjust.subject_transfer_cap_ratio`）、预算变更必须有 reason + evidence_doc；
+5. 审计检索：项目 / 科目 / 操作人 / 时间段 / 类型，返回完整时间线与前后金额；
+6. 对账视图：科目 ×（预算基线 / 调整累计 / 占用 / 已发生 / 余额 / 差异说明），本轮占用与已发生恒为 0；
+7. 关键动作写 `audit_log`。
+
+**不做**：费用申请、费用申请页余额三要素组件、报表模块、结算、外部对接、调整记录的编辑/删除/撤回。
+
+**核心口径（全迭代统一）**：
+
+> **调整后预算** = 有效版本基线（公司承担） + Σ「已批准」调整记录的 delta（公司承担）。
+>
+> - 客户承担基线只展示、不纳入调整后预算，也不参与调剂上限计算。
+> - `delta` 带符号：增加为正、减少为负；`after_amount = before_amount + delta`。
+> - 待审批 / 已驳回记录不计入调整后预算。
+
+### 13.2 系统架构与代码落点
+
+#### 13.2.1 架构变化
+
+不新增运行时组件：仍为 `nginx(frontend) → Spring Boot 3(backend) → MySQL 8` 三容器。迭代 2 仅新增一个 Flyway 迁移 `V4__budget_adjustment.sql`、新的领域服务与页面；`docker-compose.yml`、端口（8080/8081/33061）、镜像构建方式不变。
+
+- 调整审批与审计写入在同一数据库事务内完成，记录与 `audit_log` 保持一致；
+- 调剂成对记录的创建、提交、批准、驳回均以 `pair_group` 为原子单位；
+- 对账视图与表单基线查询复用「有效版本 + 已批准调整汇总」的同一计算逻辑，避免口径分叉。
+
+#### 13.2.2 后端模块增量
+
+| 包 | 新增文件 | 职责 |
+| --- | --- | --- |
+| `entity` | `BudgetAdjustment` | `budget_adjustment` 实体 |
+| `repository` | `BudgetAdjustmentRepository` | 调整记录查询、按科目/状态汇总 delta、审计检索分页 |
+| `dto` | `AdjustmentDtos`、`ReconciliationDtos` | 调整请求/响应、对账响应 |
+| `service` | `BudgetAdjustmentService` | 三类调整创建、守恒/上限/单据校验、审批状态机、审计日志 |
+| `service` | `ReconciliationService` | 调整后预算与对账六列计算、差异说明、CSV 导出数据组装 |
+| `service` | `AppConfigService`（轻量） | 读取 `app_config` 数值配置（缺失或非法时回退默认值） |
+| `controller` | `BudgetAdjustmentController` | 调整记录 API（创建/提交/批准/驳回/列表/详情/表单基线） |
+| `controller` | `ReconciliationController` | 对账视图与 CSV 导出 API |
+| `common` | `DomainConstants` 增量 | 调整类型、调整状态常量与校验辅助 |
+
+> 现有 `BalanceService` 本轮不改动（迭代 2 不做余额展示）；迭代 3 将把「调整后预算」接入 `/api/balances`。`AuditService` 直接复用。
+
+#### 13.2.3 前端模块增量
+
+| 目录 | 新增文件 | 说明 |
+| --- | --- | --- |
+| `api` | `adjustments.js` | 调整申请/审批/检索接口封装 |
+| `api` | `reconciliation.js` | 对账查询与导出接口封装 |
+| `views` | `BudgetAdjustmentView.vue` | 调整申请（三类表单 + 我的调整记录） |
+| `views` | `BudgetAdjustmentApprovalView.vue` | 调整审批列表与详情抽屉 |
+| `views` | `AuditSearchView.vue` | 审计检索（筛选 + 时间线 + 详情） |
+| `views` | `ReconciliationView.vue` | 对账视图（按项目 + 科目展开，六列 + 导出） |
+| `constants` | `roles.js` 增量 | 新增四个菜单及角色映射 |
+| `router` | `index.js` 增量 | 新增四条路由与角色守卫 |
+| `layouts` | `MainLayout.vue` 增量 | `activeMenu` 增加新页面高亮映射 |
+
+#### 13.2.4 目录结构增量
+
+```
+backend/src/main/
+├── java/com/rdbudget/
+│   ├── entity/BudgetAdjustment.java
+│   ├── repository/BudgetAdjustmentRepository.java
+│   ├── dto/AdjustmentDtos.java
+│   ├── dto/ReconciliationDtos.java
+│   ├── service/BudgetAdjustmentService.java
+│   ├── service/ReconciliationService.java
+│   ├── service/AppConfigService.java
+│   ├── controller/BudgetAdjustmentController.java
+│   └── controller/ReconciliationController.java
+└── resources/db/migration/
+    └── V4__budget_adjustment.sql
+
+frontend/src/
+├── api/adjustments.js
+├── api/reconciliation.js
+└── views/
+    ├── BudgetAdjustmentView.vue
+    ├── BudgetAdjustmentApprovalView.vue
+    ├── AuditSearchView.vue
+    └── ReconciliationView.vue
+```
+
+> 迁移版本说明：V1（初始建表）、V2（里程碑日期与枚举首轮修正）、V3（项目等级/客户等级枚举修正）均已执行且不得修改；迭代 2 唯一新增迁移为 `V4__budget_adjustment.sql`。
+
+### 13.3 数据模型（Flyway V4）
+
+#### 13.3.1 `budget_adjustment` 表
+
+| 字段 | 类型 | 约束 | 说明 |
+| --- | --- | --- | --- |
+| adjust_id | BIGINT | PK, AUTO_INCREMENT | 调整记录主键 |
+| project_id | VARCHAR(20) | NOT NULL, FK→project | 项目编号 |
+| subject_code | VARCHAR(30) | NOT NULL, FK→subject | 科目编码 |
+| adjust_type | VARCHAR(20) | NOT NULL | `基线修正` / `科目调剂转出` / `科目调剂转入` / `预算变更` |
+| before_amount | DECIMAL(14,2) | NOT NULL | 该科目调整前「调整后预算」（公司承担） |
+| after_amount | DECIMAL(14,2) | NOT NULL | 该科目调整后金额，恒等于 `before_amount + delta` |
+| delta | DECIMAL(14,2) | NOT NULL | 带符号变动额；转出为负、转入为正 |
+| reason | VARCHAR(500) | NOT NULL | 调整原因；三类调整均必填 |
+| evidence_doc | VARCHAR(255) | NULL | 依据单据/附件引用（文件名或编号）；预算变更必填 |
+| pair_group | VARCHAR(40) | NULL | 调剂配对组标识；同一组仅两条记录（转出 + 转入），非调剂为 NULL |
+| status | VARCHAR(20) | NOT NULL | `草稿` / `待审批` / `已批准` / `已驳回` |
+| operator | VARCHAR(50) | NOT NULL | 发起人 username，系统写入 |
+| operated_at | DATETIME | NOT NULL | 发起时间，系统写入 |
+| approver | VARCHAR(50) | NULL | 审批人 username（批准或驳回时写入） |
+| approved_at | DATETIME | NULL | 审批时间（批准或驳回时写入） |
+| approval_remark | VARCHAR(500) | NULL | 审批意见 / 驳回原因（审批动作写入） |
+
+> `approval_remark` 为设计补充字段：工单表结构未列驳回意见列，而审批页需要回显驳回原因；该字段仅在审批动作写入，不提供用户编辑接口。
+
+约束与索引：
+
+```sql
+PRIMARY KEY (adjust_id)
+KEY idx_adjust_project (project_id)
+KEY idx_adjust_subject (subject_code)
+KEY idx_adjust_status (status)
+KEY idx_adjust_operated (operated_at)
+KEY idx_adjust_pair (pair_group)
+CONSTRAINT fk_adjust_project FOREIGN KEY (project_id) REFERENCES project (project_id)
+CONSTRAINT fk_adjust_subject FOREIGN KEY (subject_code) REFERENCES subject (subject_code)
+```
+
+> 不建立 `(pair_group, adjust_type)` 唯一键：转出/转入各一条已由应用层强校验；保留数据库层不做跨行约束，审批以事务 + 应用校验保证成对。金额列统一 `DECIMAL(14,2)`，与迭代 1 一致。
+
+#### 13.3.2 迁移脚本内容
+
+`V4__budget_adjustment.sql`：
+
+1. `CREATE TABLE budget_adjustment (...)`（如上）；
+2. `INSERT IGNORE INTO app_config (config_key, config_value, description) VALUES ('adjust.subject_transfer_cap_ratio', '0.20', '科目间调拨比例上限（迭代 2 生效）');`
+   - V1 已种入同键值，`INSERT IGNORE` 只保证旧库/新库一致，不覆盖线上已调整配置；
+3. 不新增任何调整记录种子（调整数据由演示流程经页面产生，符合 append-only 与留痕要求）。
+
+#### 13.3.3 调整类型与状态机
+
+**存储类型（`adjust_type`，4 个）**：`基线修正`、`科目调剂转出`、`科目调剂转入`、`预算变更`。
+
+**表单类型（创建请求 `adjustType`，3 个）**：`基线修正`、`科目调剂`、`预算变更`；服务端将 `科目调剂` 展开为 `科目调剂转出` + `科目调剂转入` 两条记录。
+
+**状态机**：
+
+```
+                 提交申请                   批准
+   草稿 ───────────────────► 待审批 ───────────────────► 已批准（delta 生效）
+     │                        │
+     │                        └──── 驳回 ────► 已驳回（终态，delta 不计入）
+     └──（不提交则保持草稿，delta 不计入）
+```
+
+- 草稿 / 待审批 / 已驳回均不计入调整后预算；
+- 已驳回为终态，不允许再次提交；需重新发起一条新调整；
+- 调剂组内两条记录状态始终一致，任何状态迁移作用于整个 `pair_group`。
+
+**符号规则**：
+
+| 调整类型 | delta | before_amount | after_amount |
+| --- | --- | --- | --- |
+| 基线修正 | 用户输入，非 0，可正可负 | 调整前该科目调整后预算 | before + delta |
+| 预算变更 | 用户输入，非 0，可正可负 | 调整前该科目调整后预算 | before + delta |
+| 科目调剂转出 | `-X`（X > 0） | 转出科目调整后预算 | before − X |
+| 科目调剂转入 | `+X`（X > 0） | 转入科目调整后预算 | before + X |
+
+同一 `pair_group` 恒满足 `Σdelta = 0`。
+
+### 13.4 业务规则与校验
+
+| 规则 | 实现要点 | 错误码 / 提示 |
+| --- | --- | --- |
+| BR-04-1 只增不改不删 | 仅提供创建/提交/审批状态迁移接口；不存在 PUT/DELETE；`operator/operated_at` 由系统写入而非请求传递 | 集合 PUT/DELETE、详情 PUT/DELETE → 405 |
+| BR-04-2 调剂必须成对 | 一次创建请求同时给出转出/转入科目与金额，生成同 `pair_group` 两条记录；`Σdelta ≠ 0` 或缺一边拒绝 | 400 `TRANSFER_PAIR_INVALID`「调剂必须成对提交且转出与转入金额相等」 |
+| BR-04-3 变更必须有 reason + evidence_doc | 创建/提交时后端与前端双校验；reason 去空格后非空；evidence_doc 去空格后非空 | 400 `ADJUST_EVIDENCE_REQUIRED`「预算变更必须填写原因与依据单据」 |
+| BR-04-4 审计检索 | 支持项目/科目/操作人/时间段/类型组合筛选，按时间线返回前后金额与五要素 | — |
+| BR-04-5 对账六列 | 预算基线 / 调整累计 / 占用 / 已发生 / 余额 / 差异说明；本轮占用、已发生恒 0 | — |
+| BR-04-6 调剂上限 | `X ≤ 转出科目调整后预算 × adjust.subject_transfer_cap_ratio`；默认 0.20；创建、提交、批准三处校验 | 400 `TRANSFER_CAP_EXCEEDED`「转出金额超出科目调剂上限」 |
+| 需有有效基线 | 调整前项目必须存在有效版本（已批准/已冻结）；否则无法计算 before_amount | 409 `NO_EFFECTIVE_BASELINE`「项目尚无已批准预算，无法调整」 |
+| 金额合法 | delta / amount 最多两位小数；基线修正/变更 delta ≠ 0；调剂金额 > 0；调整后金额不得为负 | 400 `ADJUST_AMOUNT_INVALID` |
+| 科目/项目存在 | 项目、转出/转入科目必须存在且科目启用；转出科目 ≠ 转入科目 | 404 `PROJECT_NOT_FOUND` / `SUBJECT_NOT_FOUND`；400 `TRANSFER_SAME_SUBJECT` |
+| 状态迁移合法 | 仅 `草稿→待审批`、`待审批→已批准`、`待审批→已驳回` | 409 `INVALID_STATUS_TRANSITION` |
+| 审批权限 | 创建/提交：ADMIN、FINANCE；批准/驳回：ADMIN、FIN_LEAD；查看：见 13.7 矩阵 | 403 `FORBIDDEN` |
+| 并发与快照 | 创建时写入预览 before/after；提交时按当时调整后预算重算并冻结；批准时再次校验上限，防止并发超限 | 批准阶段超限 400 `TRANSFER_CAP_EXCEEDED` |
+
+补充说明：
+
+- 只有「公司承担」参与调整。`budget_adjustment` 不设承担方列，所有 delta 均视为公司承担口径；客户承担基线仅在对账视图展示。
+- `evidence_doc` 本轮为文本引用（单据名称/编号/路径），不做文件上传与存储（工单未要求附件管理）。
+- 审批与审计写入同一事务：先落状态，再写 `audit_log`；`audit_log.detail_json` 记录 `adjustId/pairGroup/projectId/subjectCode/delta/status/remark`，不写令牌等敏感信息。
+- 草稿不占用任何审批资源；未提交草稿可长期保留，但不计入任何金额，也不提供删除入口。
+
+### 13.5 API 设计
+
+#### 13.5.1 通用约定
+
+沿用 5.1：Base URL `/api`、JWT 认证、分页 `{items,total,page,size}`、错误结构 `{code,message}`、金额 number 两位小数、时间 ISO-8601。所有调整接口均需登录；未授权角色 403。
+
+#### 13.5.2 接口清单
+
+| # | 方法 | 路径 | 说明 | 允许角色 |
+| --- | --- | --- | --- | --- |
+| 22 | POST | `/api/budget-adjustments` | 创建调整（草稿）；调剂一次创建成对两条 | ADMIN, FINANCE |
+| 23 | POST | `/api/budget-adjustments/{adjustId}/submit` | 提交申请（草稿→待审批） | ADMIN, FINANCE |
+| 24 | POST | `/api/budget-adjustments/{adjustId}/approve` | 批准（待审批→已批准，delta 生效） | ADMIN, FIN_LEAD |
+| 25 | POST | `/api/budget-adjustments/{adjustId}/reject` | 驳回（待审批→已驳回） | ADMIN, FIN_LEAD |
+| 26 | GET | `/api/budget-adjustments` | 调整记录分页检索（审计/审批/我的记录共用） | ADMIN, FINANCE, FIN_LEAD, AUDITOR |
+| 27 | GET | `/api/budget-adjustments/{adjustId}` | 调整详情（调剂返回配对两条） | ADMIN, FINANCE, FIN_LEAD, AUDITOR |
+| 28 | GET | `/api/projects/{projectId}/adjustment-baseline` | 表单基线：各科目调整后预算、调剂上限 | ADMIN, FINANCE, FIN_LEAD |
+| 29 | GET | `/api/projects/{projectId}/reconciliation` | 对账视图六列 | ADMIN, FINANCE, FIN_LEAD, AUDITOR |
+| 30 | GET | `/api/projects/{projectId}/reconciliation/export` | 对账视图 CSV 导出 | ADMIN, FINANCE, FIN_LEAD, AUDITOR |
+
+> **无修改/删除接口**：不提供 `PUT/PATCH/DELETE /api/budget-adjustments*`。Spring MVC 对未映射方法返回 405 `METHOD_NOT_ALLOWED`；前端页面亦不渲染编辑/删除按钮。AC-04-2 以「调用 PUT/DELETE → 405」留证。
+
+#### 13.5.3 接口详述
+
+##### 22. POST /api/budget-adjustments
+
+请求（三类形态，`adjustType` 三选一）：
+
+```json
+// 基线修正
+{
+  "projectId": "R27001",
+  "adjustType": "基线修正",
+  "subjectCode": "CERT",
+  "delta": 5000.00,
+  "reason": "认证范围扩大，补录基线"
+}
+
+// 科目调剂（一次成对）
+{
+  "projectId": "R27001",
+  "adjustType": "科目调剂",
+  "fromSubjectCode": "CERT",
+  "toSubjectCode": "SAMPLE",
+  "amount": 10000.00,
+  "reason": "样机费用增加，认证费结余调剂"
+}
+
+// 预算变更
+{
+  "projectId": "R27001",
+  "adjustType": "预算变更",
+  "subjectCode": "SAMPLE",
+  "delta": 3000.00,
+  "reason": "客户追加样机需求",
+  "evidenceDoc": "客户变更单 CR-2026-012"
+}
+```
+
+字段校验：
+
+| 字段 | 规则 |
+| --- | --- |
+| projectId | 必填，项目存在 |
+| adjustType | 必填，`基线修正` / `科目调剂` / `预算变更` |
+| subjectCode | 基线修正、预算变更必填 |
+| fromSubjectCode / toSubjectCode / amount | 科目调剂必填；两科目不同、均存在且启用；amount > 0，两位小数 |
+| delta | 基线修正、预算变更必填；≠ 0，两位小数 |
+| reason | 必填，去空格后 1–500 字 |
+| evidenceDoc | 预算变更必填，1–255 字；其余类型可空 |
+
+行为：
+
+1. 校验项目存在且有有效版本（否则 409 `NO_EFFECTIVE_BASELINE`）；
+2. 计算各科目当前调整后预算作为 `before_amount`；
+3. 科目调剂生成 `pair_group = ADJ-{yyyyMMdd}-{6位序号}`，写两条记录：转出 `-amount`、转入 `+amount`；
+4. 状态置 `草稿`，`operator = 当前登录用户`、`operated_at = now()`；
+5. 写 `audit_log`（`ADJUST_CREATE`，entity_type=`BUDGET_ADJUSTMENT`，entity_id=adjustId 或 pairGroup）。
+
+响应 201（组对象；非调剂 `pairGroup=null`、`records` 一条）：
+
+```json
+{
+  "pairGroup": "ADJ-20261214-000001",
+  "projectId": "R27001",
+  "projectName": "R27001 智能终端研发项目",
+  "requestType": "科目调剂",
+  "status": "草稿",
+  "totalDelta": 0.00,
+  "records": [
+    {
+      "adjustId": 11, "subjectCode": "CERT", "subjectName": "认证费",
+      "adjustType": "科目调剂转出", "beforeAmount": 50000.00,
+      "afterAmount": 40000.00, "delta": -10000.00,
+      "reason": "样机费用增加，认证费结余调剂", "evidenceDoc": null,
+      "status": "草稿", "operator": "finance",
+      "operatedAt": "2026-12-14T10:00:00", "approver": null, "approvedAt": null,
+      "approvalRemark": null
+    },
+    {
+      "adjustId": 12, "subjectCode": "SAMPLE", "subjectName": "样机",
+      "adjustType": "科目调剂转入", "beforeAmount": 0.00,
+      "afterAmount": 10000.00, "delta": 10000.00,
+      "reason": "样机费用增加，认证费结余调剂", "evidenceDoc": null,
+      "status": "草稿", "operator": "finance",
+      "operatedAt": "2026-12-14T10:00:00", "approver": null, "approvedAt": null,
+      "approvalRemark": null
+    }
+  ]
+}
+```
+
+错误：400 `VALIDATION_ERROR` / `ADJUST_AMOUNT_INVALID` / `TRANSFER_PAIR_INVALID` / `TRANSFER_SAME_SUBJECT` / `TRANSFER_CAP_EXCEEDED` / `ADJUST_EVIDENCE_REQUIRED`；404 `PROJECT_NOT_FOUND` / `SUBJECT_NOT_FOUND`；409 `NO_EFFECTIVE_BASELINE`。
+
+> 上限示例（AC-04-6）：CERT 调整后预算 ¥50,000.00，比例 0.20 → 上限 ¥10,000.00；`amount=11000.00` 返回 400 `TRANSFER_CAP_EXCEEDED`，message 含「超出调剂上限 ¥10,000.00」。
+
+##### 23. POST /api/budget-adjustments/{adjustId}/submit
+
+无请求体。按 `adjustId` 定位记录；若为调剂则定位整个 `pair_group`。
+
+行为：校验状态为 `草稿`；重新计算并写回 `before_amount/after_amount`（按当前调整后预算冻结快照）；重新校验守恒、上限与单据要求；状态改为 `待审批`；写 `audit_log`（`ADJUST_SUBMIT`）。响应 200：组对象（状态 `待审批`）。
+
+错误：404 `ADJUST_NOT_FOUND`；409 `INVALID_STATUS_TRANSITION`；400 `TRANSFER_CAP_EXCEEDED` / `ADJUST_EVIDENCE_REQUIRED` / `NO_EFFECTIVE_BASELINE`。
+
+##### 24. POST /api/budget-adjustments/{adjustId}/approve
+
+请求：`{ "remark": "可选审批意见" }`。
+
+行为：状态必须为 `待审批`；调剂按整组审批；批准前再次校验转出上限（以当前已批准数据计算）；整组置 `已批准`，写 `approver=当前用户`、`approved_at=now()`、`approval_remark`（如提供）；写 `audit_log`（`ADJUST_APPROVE`）。响应 200：组对象。
+
+错误：404 `ADJUST_NOT_FOUND`；409 `INVALID_STATUS_TRANSITION`；400 `TRANSFER_CAP_EXCEEDED`。
+
+##### 25. POST /api/budget-adjustments/{adjustId}/reject
+
+请求：`{ "remark": "驳回原因" }`（必填，1–500 字）。
+
+行为：状态必须为 `待审批`；整组置 `已驳回`，写 `approver/approved_at/approval_remark=remark`；写 `audit_log`（`ADJUST_REJECT`，detail 含 remark）。响应 200：组对象。
+
+错误：400 `VALIDATION_ERROR`（remark 空）；404 `ADJUST_NOT_FOUND`；409 `INVALID_STATUS_TRANSITION`。
+
+##### 26. GET /api/budget-adjustments
+
+查询参数：
+
+| 参数 | 说明 |
+| --- | --- |
+| projectId | 项目编号（可选，精确匹配） |
+| subjectCode | 科目编码（可选） |
+| operator | 发起人 username（可选，精确匹配） |
+| adjustType | 调整类型（可选）：`基线修正`/`科目调剂转出`/`科目调剂转入`/`预算变更`；传 `科目调剂` 时等价匹配转出+转入 |
+| status | 状态（可选）：草稿/待审批/已批准/已驳回 |
+| from / to | 操作时间范围（`yyyy-MM-dd`，闭区间，按 `operated_at`） |
+| order | 排序：`desc`（默认，按 operated_at、adjust_id 倒序）/ `asc`（审计时间线用） |
+| page / size | 分页，默认 1/10，最大 100 |
+
+响应 200：`PageResult`，`items` 为调整记录（结构同 #22 的 `records[]`，另含 `projectId/projectName/pairGroup`）。按记录级别分页，前端按 `pairGroup` 聚合展示调剂对。
+
+错误：400 `VALIDATION_ERROR`（日期/类型/状态非法）。
+
+##### 27. GET /api/budget-adjustments/{adjustId}
+
+响应 200：组对象（同 #22 响应）。若为调剂，`records` 返回同组两条，便于详情核对守恒。错误：404 `ADJUST_NOT_FOUND`。
+
+##### 28. GET /api/projects/{projectId}/adjustment-baseline
+
+用途：调整申请表单选择科目后，展示当前调整后预算与调剂上限；调剂表单实时守恒与上限校验的数据源。
+
+响应 200：
+
+```json
+{
+  "projectId": "R27001",
+  "projectName": "R27001 智能终端研发项目",
+  "version": 1,
+  "versionLabel": "V1.0",
+  "capRatio": 0.20,
+  "items": [
+    {
+      "subjectCode": "CERT", "subjectName": "认证费",
+      "baselineCompany": 50000.00, "adjustmentTotal": 0.00,
+      "adjustedBudget": 50000.00, "transferCap": 10000.00
+    },
+    {
+      "subjectCode": "SAMPLE", "subjectName": "样机",
+      "baselineCompany": 0.00, "adjustmentTotal": 0.00,
+      "adjustedBudget": 0.00, "transferCap": 0.00
+    }
+  ]
+}
+```
+
+规则：`items` 覆盖全部启用科目；`baselineCompany` 只统计 `bear_party='公司承担'`；`adjustmentTotal` 只统计 `status='已批准'` 的 delta；`adjustedBudget = baselineCompany + adjustmentTotal`；`transferCap = adjustedBudget × capRatio`（两位小数，HALF_UP）。无有效版本时 409 `NO_EFFECTIVE_BASELINE`；项目不存在 404 `PROJECT_NOT_FOUND`。
+
+##### 29. GET /api/projects/{projectId}/reconciliation
+
+响应 200：
+
+```json
+{
+  "projectId": "R27001",
+  "projectName": "R27001 智能终端研发项目",
+  "version": 1,
+  "versionLabel": "V1.0",
+  "capRatio": 0.20,
+  "items": [
+    {
+      "subjectCode": "CERT", "subjectName": "认证费",
+      "baselineCompany": 50000.00,
+      "customerBaseline": 0.00,
+      "baselineTotal": 50000.00,
+      "adjustmentTotal": -10000.00,
+      "adjustedBudget": 40000.00,
+      "occupied": 0.00,
+      "incurred": 0.00,
+      "balance": 40000.00,
+      "approvedAdjustCount": 1,
+      "pendingAdjustCount": 0,
+      "varianceNote": "已批准 1 笔调整，累计 -10,000.00"
+    }
+  ],
+  "totals": {
+    "baselineCompany": 50000.00, "customerBaseline": 0.00, "baselineTotal": 50000.00,
+    "adjustmentTotal": -10000.00, "adjustedBudget": 40000.00,
+    "occupied": 0.00, "incurred": 0.00, "balance": 40000.00
+  }
+}
+```
+
+规则：
+
+- 「预算基线」列 = `baselineCompany`；`customerBaseline` 以辅助文字展示，不参与余额；
+- 「调整累计」= 已批准 delta 合计；「占用」「已发生」本轮恒 0；
+- 「余额」= `adjustedBudget − occupied − incurred`；
+- 「差异说明」自动生成：无调整 → 「无调整」；有已批准 → 「已批准 N 笔调整，累计 ±X」；有在途 → 追加「另有 M 笔待审批（不计入）」；
+- `items` 覆盖全部启用科目（无基线/无调整的科目显示 0）；
+- 无有效版本时 409 `NO_EFFECTIVE_BASELINE`；项目不存在 404 `PROJECT_NOT_FOUND`。
+
+##### 30. GET /api/projects/{projectId}/reconciliation/export
+
+响应：`text/csv;charset=UTF-8`（带 UTF-8 BOM），`Content-Disposition: attachment; filename="reconciliation-{projectId}-{yyyyMMdd}.csv"`。列：科目编码、科目名称、预算基线(公司承担)、客户承担(仅展示)、调整累计、占用、已发生、余额、差异说明；末行合计。金额输出两位小数不带千分位。权限与 #29 一致。
+
+### 13.6 审计检索设计
+
+- 数据源：`budget_adjustment` 明细 + `audit_log` 关键动作；检索页以调整记录为主体，详情抽屉展示记录五要素与前后金额；
+- **五要素**：项目（projectId/projectName）、科目（subjectCode/subjectName）、调整类型、原因（reason + evidenceDoc）、操作人 + 操作时间；
+- 筛选组合：项目 / 科目 / 操作人 / 时间段 / 类型（另支持状态，审批页复用）；
+- 时间线：按 `operated_at` 升序排列同项目记录，调剂转出与转入相邻展示，金额前后可逐笔核对；
+- 关键动作审计：`ADJUST_CREATE`、`ADJUST_SUBMIT`、`ADJUST_APPROVE`、`ADJUST_REJECT` 写 `audit_log`，`entity_type='BUDGET_ADJUSTMENT'`；详情含 pairGroup、adjustId、subject、delta、status、remark；
+- 审计页只读：无任何写操作按钮。
+
+### 13.7 前端页面与路由
+
+#### 13.7.1 路由表增量
+
+| 路径 | 组件 | 菜单 | 允许角色 |
+| --- | --- | --- | --- |
+| `/budgets/adjustments` | BudgetAdjustmentView | 调整申请 | ADMIN, FINANCE |
+| `/budgets/adjustment-approval` | BudgetAdjustmentApprovalView | 调整审批 | ADMIN, FIN_LEAD, AUDITOR |
+| `/budgets/audit` | AuditSearchView | 审计检索 | ADMIN, FIN_LEAD, AUDITOR |
+| `/budgets/reconciliation` | ReconciliationView | 对账视图 | ADMIN, FINANCE, FIN_LEAD, AUDITOR |
+
+守卫复用现有规则：`meta.roles` 不含当前角色 → `/403`；未登录 → `/login`。
+
+#### 13.7.2 角色矩阵增量
+
+| 功能 / 菜单 | ADMIN | FINANCE | FIN_LEAD | APPLICANT | PM | PMO | AUDITOR |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 调整申请（三类表单/提交） | ✓ | ✓ | — | — | — | — | — |
+| 调整审批列表/详情 · 查看 | ✓ | — | ✓ | — | — | — | ✓ |
+| 调整审批 · 批准/驳回 | ✓ | — | ✓ | — | — | — | — |
+| 审计检索 · 查看 | ✓ | — | ✓ | — | — | — | ✓ |
+| 对账视图 · 查看/导出 | ✓ | ✓ | ✓ | — | — | — | ✓ |
+
+菜单顺序（在「预算会审」之后追加）：调整申请、调整审批、审计检索、对账视图；按角色显隐。
+
+#### 13.7.3 页面说明
+
+**调整申请（`/budgets/adjustments`）**：顶部三个 Tab——基线修正 / 科目调剂 / 预算变更；公共字段：项目下拉（仅状态 ≥ 立项完成）、原因（必填）；三类表单差异：
+
+- 基线修正：科目下拉、变动额（可正可负）、当前调整后预算 → 调整后预览；
+- 科目调剂：转出科目、转入科目、金额；实时展示「转出后 / 转入后 / 守恒校验 / 上限（调整后预算 × 20%）」，不满足时禁用提交并红字提示；
+- 预算变更：科目、变动额、依据单据（必填）、当前调整后预算 → 调整后预览。
+
+底部按钮：保存草稿 / 提交申请（先创建再提交）；下方「我的调整记录」表格（状态、项目、类型、科目、前后金额、时间），只读，无编辑/删除。
+
+**调整审批（`/budgets/adjustment-approval`）**：筛选区（状态默认待审批、项目、类型）；表格列：项目、类型、科目、变动额、发起人、发起时间、状态；点击行打开详情抽屉：记录列表（调剂的转出/转入并列）、原因、依据单据、前后金额、守恒结果；底部按钮：驳回（弹窗必填原因）/ 批准（ADMIN、FIN_LEAD 可见）；AUDITOR 只读。已批准/已驳回记录可查看但无操作按钮。
+
+**审计检索（`/budgets/audit`）**：筛选区（项目、科目、操作人、时间段、类型、状态）+ 查询/重置；结果表按时间线展示（项目、科目、类型、前金额、变动、后金额、原因、操作人、时间、状态）；点击行展开详情（五要素 + 依据单据 + 配对信息）。只读。
+
+**对账视图（`/budgets/reconciliation`）**：顶部项目下拉（默认 R27001）+ 版本标签 + 导出按钮；表格六列：预算基线（公司承担，辅助文字展示客户承担）、调整累计、占用、已发生、余额、差异说明；末行合计；点击调整累计可跳转审计检索（携带项目/科目筛选）。只读。
+
+#### 13.7.4 页面线框（沿用 220px 菜单 / 56px 顶栏 / Element Plus 默认主题）
+
+```
+调整申请
+┌ 顶部栏：调整申请 ─────────────────────────────────────────────────────────────┐
+├ 左侧菜单 220px ┬ 内容区 ───────────────────────────────────────────────────────┤
+│ 调整申请 ◀      │ ┌ Tab：基线修正 | 科目调剂 | 预算变更 ─────────────────────┐ │
+│ 调整审批        │ │ 项目 [R27001 ▾]                                        │ │
+│ 审计检索        │ │ 【科目调剂】转出 [CERT ▾] 转入 [SAMPLE ▾] 金额 [10000.00] │ │
+│ 对账视图        │ │ 转出后 ¥40,000.00  转入后 ¥10,000.00  守恒 ✓  上限 ¥10,000│ │
+│                 │ │ 原因 [________________________________________]          │ │
+│                 │ │ 实时校验：Σdelta = 0.00 ✓  未超上限 ✓                   │ │
+│                 │ └────────────────────────────────────────────────────────┘ │
+│                 │ 底部右侧：[保存草稿] [提交申请]                              │
+│                 │ 我的调整记录：项目|类型|科目|前金额|变动|后金额|状态|时间      │
+└─────────────────┴─────────────────────────────────────────────────────────────┘
+
+调整审批
+┌ 顶部栏：调整审批 ──────────────────────────────────────────────────────────────┐
+│ 筛选：状态 [待审批 ▾] 项目 [全部 ▾] 类型 [全部 ▾] [查询] [重置]                 │
+│ 表格：项目|类型|科目|变动额|发起人|发起时间|状态                                │
+│ 详情 Drawer（宽 720）：记录两条并列（转出/转入）、原因、单据、前后金额、守恒    │
+│ 底部：[驳回] [批准]（ADMIN/FIN_LEAD；AUDITOR 只读）                            │
+└────────────────────────────────────────────────────────────────────────────────┘
+
+审计检索
+┌ 顶部栏：审计检索 ──────────────────────────────────────────────────────────────┐
+│ 项目 [R27001 ▾] 科目 [全部 ▾] 操作人 [____] 时间 [起]~[止] 类型 [全部 ▾]      │
+│ [查询] [重置]                                                                  │
+│ 时间线表格：项目|科目|类型|前金额|变动|后金额|原因|操作人|时间|状态             │
+│ 点击行 → 详情（五要素 + 依据单据 + 配对信息）                                  │
+└────────────────────────────────────────────────────────────────────────────────┘
+
+对账视图
+┌ 顶部栏：对账视图 ──────────────────────────────────────────────────────────────┐
+│ 项目 [R27001 ▾]  有效版本 V1.0                          [导出 CSV]              │
+│ 科目 | 预算基线 | 调整累计 | 占用 | 已发生 | 余额 | 差异说明                    │
+│ 认证费 | ¥50,000.00 | -¥10,000.00 | ¥0.00 | ¥0.00 | ¥40,000.00 | 已批准1笔...  │
+│ 样机   | ¥0.00      | +¥10,000.00 | ¥0.00 | ¥0.00 | ¥10,000.00 | 已批准1笔...  │
+│ 合计   | ...                                                                  │
+└────────────────────────────────────────────────────────────────────────────────┘
+```
+
+交互与反馈沿用基线：加载骨架屏、空态插画 + 文案、成功 Message 2 秒、失败 4 秒并给出后端 message；状态标签：草稿灰、待审批蓝、已批准绿、已驳回红；金额千分位两位小数，负数红色。
+
+### 13.8 Docker Compose 启动方案
+
+`docker-compose.yml` 不变（mysql 33061→3306、backend 8081、frontend 8080，命名卷 `mysql-data`）。迭代 2 仅需重新构建 backend 镜像，使 Flyway 执行 `V4__budget_adjustment.sql`。
+
+```bash
+# 首次或代码更新后
+docker compose up -d --build
+docker compose ps                       # mysql healthy、backend healthy、frontend up
+open http://localhost:8080              # admin / admin123
+
+# 确认迁移
+docker compose logs backend | grep -i flyway
+# 预期包含 "Migrating schema `rd_budget` to version 4 - budget adjustment"
+
+# 直连确认表
+mysql -h 127.0.0.1 -P 33061 -uroot -proot123 rd_budget \
+  -e "SHOW TABLES LIKE 'budget_adjustment'; SELECT config_value FROM app_config WHERE config_key='adjust.subject_transfer_cap_ratio';"
+```
+
+注意：
+
+- 旧库（已执行 V1–V3）启动后只执行 V4，不重跑历史迁移；
+- 全新库按 V1→V2→V3→V4 顺序执行；
+- 前端镜像需重新构建以包含新路由与页面。
+
+### 13.9 种子数据
+
+- 账号、科目、演示项目、基础配置全部沿用迭代 1（第 8 章），不新增账号与科目；
+- `budget_adjustment` **不预置任何记录**；演示数据通过页面流程产生（R27001 录入 CERT ¥50,000 并批准 → 发起 CERT→SAMPLE ¥10,000 调剂 → 批准），确保留痕真实；
+- 配置项 `adjust.subject_transfer_cap_ratio = 0.20` 由 V1 种入，V4 以 `INSERT IGNORE` 兜底，不覆盖既有值；
+- R27001 的预算基线仍由演示流程录入，本轮不新增预算种子（保持 BR-01-5）。
+
+### 13.10 测试设计（自测步执行）
+
+| 层级 | 用例 |
+| --- | --- |
+| 单元测试 | `BudgetAdjustmentServiceTest`：三类创建、调剂守恒（Σdelta=0）、转出上限 10,000 通过 / 11,000 拒绝、变更缺 reason/evidence 拒绝、状态机非法迁移拒绝、审批后 delta 计入 |
+| 单元测试 | `ReconciliationServiceTest`：调整后预算 = 公司承担基线 + 已批准 delta；待审批/驳回不计；客户承担不纳入；六列与合计；差异说明文案 |
+| 单元测试 | `AppConfigServiceTest`：配置存在取值、缺失/非法回退 0.20 |
+| MockMvc | 调整 API 权限（APPLICANT/PM 403）、参数校验 400、无有效基线 409、PUT/DELETE 调整接口 405（AC-04-2 留证） |
+| MockMvc | 审计检索组合筛选、时间排序、分页；对账接口与 CSV 导出（含 BOM、合计行） |
+| 回归 | 迭代 1 既有 `mvn test` 全绿；前端 `npm ci && npm run build` 成功 |
+
+### 13.11 AC 映射
+
+| AC | 设计落点 | 验证方式 |
+| --- | --- | --- |
+| AC-04-1 CERT −10,000 → SAMPLE +10,000 | #22 一次创建生成同 pair_group 两条；#24 批准整组生效 | 创建后两条记录、Σdelta=0；批准后对账 CERT 40,000 / SAMPLE 10,000 |
+| AC-04-2 无修改/删除通道 | 接口清单无 PUT/DELETE；页面无编辑/删除按钮 | 调 `PUT/DELETE /api/budget-adjustments/{id}` → 405，记录响应 |
+| AC-04-3 变更缺 reason/evidence 不可提交 | 前端表单必填 + 后端 #22/#23 双校验 | 空原因/空单据分别提交 → 400 `ADJUST_EVIDENCE_REQUIRED` |
+| AC-04-4 R27001 审计检索 | #26 组合筛选 + #27 详情 | 按 R27001 检索返回全部记录，时间线与前后金额可核对 |
+| AC-04-5 对账六列 | #29 六列 + #30 CSV 导出 | 页面与导出均含六列，调整累计与明细逐笔核对 |
+| AC-04-6 超限拒绝 | #22/#23/#24 上限校验，cap=20% | CERT 基线 50,000，转出 11,000 → 400 `TRANSFER_CAP_EXCEEDED` |
+
+### 13.12 里程碑与提交
+
+| 里程碑 | 内容 | 提交信息 |
+| --- | --- | --- |
+| 本轮设计 | `docs/design.md` 追加迭代 2 章节 | `feat: add design docs` |
+| M1 | 调整记录表 V4、三类表单、守恒/上限/单据校验 | `feat: budget adjustment with conservation rules` |
+| M2 | 审批流与调整后预算生效、审计日志 | `feat: budget adjustment approval workflow` |
+| M3 | 审计检索、对账视图与导出 | `feat: audit trail search and reconciliation view` |
+
+每个里程碑执行容器内 `mvn test` 与前端 `npm ci && npm run build`。
+
+### 13.13 迭代 2 假设
+
+1. 调整仅作用于「公司承担」预算；`budget_adjustment` 不设承担方列，客户承担仅在对账视图展示，不纳入调整后预算与调剂上限。
+2. 调整后预算以「有效版本（最大 version 且已批准/已冻结）基线」为起点；无有效版本时不允许发起调整（409）。
+3. 调剂金额 `X > 0`，转出记录 `delta=-X`、转入 `+X`；一次创建请求完成成对落库，`Σdelta=0` 由服务端校验。
+4. 上限 `X ≤ 调整后预算(转出科目) × adjust.subject_transfer_cap_ratio`，创建、提交、批准三处校验；比例缺失或非法时回退 0.20。
+5. `before_amount/after_amount` 在提交时按当时调整后预算冻结；批准时再次校验上限，避免并发超限；不对已冻结快照做用户可编辑修改。
+6. 状态流转仅 `草稿→待审批→已批准/已驳回`；已驳回为终态，需重新发起；草稿不提供删除/撤回入口。
+7. 驳回原因写入补充字段 `approval_remark`，同时写 `audit_log`；不新增其他表。
+8. `evidence_doc` 为文本引用（单据名/编号），本迭代不做附件上传、预览与存储。
+9. 对账导出以 CSV 满足 AC-04-5 的「导出/查看」，不建设报表模块；导出列为六列 + 客户承担辅助列 + 合计行。
+10. 审批人允许为 ADMIN 或 FIN_LEAD；系统不额外禁止发起人自审（角色分离已由 FINANCE→FIN_LEAD 保证），如需强制禁止可作为后续迭代增强。
+11. 调整记录 append-only 指业务字段与记录集合只增不改不删；状态迁移、`approver/approved_at/approval_remark` 由审批动作写入属于流程字段更新。
+12. 现有 `/api/balances` 在迭代 2 保持不变；迭代 3 费用申请将复用同一「调整后预算」公式接入占用/已发生。
