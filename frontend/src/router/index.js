@@ -75,6 +75,18 @@ const routes = [
         meta: { title: '调整审批', roles: ['ADMIN', 'FIN_LEAD', 'AUDITOR'] }
       },
       {
+        path: 'budgets/audit',
+        name: 'budget-audit',
+        component: () => import('../views/AuditSearchView.vue'),
+        meta: { title: '审计检索', roles: ['ADMIN', 'FIN_LEAD', 'AUDITOR'] }
+      },
+      {
+        path: 'budgets/reconciliation',
+        name: 'budget-reconciliation',
+        component: () => import('../views/ReconciliationView.vue'),
+        meta: { title: '对账视图', roles: ['ADMIN', 'FINANCE', 'FIN_LEAD', 'AUDITOR'] }
+      },
+      {
         path: '403',
         name: 'forbidden',
         component: () => import('../views/ForbiddenView.vue'),

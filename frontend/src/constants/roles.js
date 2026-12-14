@@ -18,7 +18,8 @@ export const MENUS = [
   { key: 'budget-review', title: '预算会审', path: '/budgets/review', roles: ['ADMIN', 'FIN_LEAD', 'AUDITOR'] },
   { key: 'adjustment', title: '调整申请', path: '/budgets/adjustments', roles: ['ADMIN', 'FINANCE'] },
   { key: 'adjustment-approval', title: '调整审批', path: '/budgets/adjustment-approval', roles: ['ADMIN', 'FIN_LEAD', 'AUDITOR'] },
-  { key: 'adjustment-approval', title: '调整审批', path: '/budgets/adjustment-approval', roles: ['ADMIN', 'FIN_LEAD', 'AUDITOR'] }
+  { key: 'audit', title: '审计检索', path: '/budgets/audit', roles: ['ADMIN', 'FIN_LEAD', 'AUDITOR'] },
+  { key: 'reconciliation', title: '对账视图', path: '/budgets/reconciliation', roles: ['ADMIN', 'FINANCE', 'FIN_LEAD', 'AUDITOR'] }
 ]
 
 export function menusForRole(role) {
