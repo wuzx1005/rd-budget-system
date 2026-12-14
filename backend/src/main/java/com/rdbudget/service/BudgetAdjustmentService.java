@@ -441,7 +441,7 @@ public class BudgetAdjustmentService {
     }
 
     private Map<String, Object> auditDetail(List<BudgetAdjustment> group, String status, String remark) {
-        List<Object> adjustIds = group.stream().map(BudgetAdjustment::getAdjustId).toList();
+        List<Long> adjustIds = group.stream().map(BudgetAdjustment::getAdjustId).toList();
         List<String> subjects = group.stream().map(BudgetAdjustment::getSubjectCode).toList();
         BigDecimal delta = group.stream().map(BudgetAdjustment::getDelta)
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
