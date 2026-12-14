@@ -23,7 +23,7 @@
         <el-table-column prop="projectId" label="项目编号" width="120" />
         <el-table-column prop="projectName" label="项目名称" min-width="200" show-overflow-tooltip />
         <el-table-column prop="platform" label="平台" width="110" />
-        <el-table-column prop="projectLevel" label="等级" width="80" />
+        <el-table-column prop="projectLevel" label="等级" width="130" />
         <el-table-column prop="customer" label="客户" width="120" />
         <el-table-column label="状态" width="110">
           <template #default="{ row }">

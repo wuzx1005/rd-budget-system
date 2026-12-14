@@ -130,8 +130,8 @@ const saving = ref(false)
 const isEdit = computed(() => Boolean(route.params.projectId))
 
 const statusOptions = ['未立项', '立项中', '立项完成', '开发中', '已结项']
-const levelOptions = ['S', 'A', 'B', 'C']
-const gradeOptions = ['A', 'B', 'C', 'D']
+const levelOptions = ['新平台', '高难度定制', '中等难度定制', '低难度定制', '纯衍生']
+const gradeOptions = ['S', 'A', 'B', 'C', 'D']
 const NODE_OPTIONS = ['Charter', 'TR3', 'TR4', 'TR4a', 'TR5', 'TR6', 'EWP']
 
 const form = reactive({

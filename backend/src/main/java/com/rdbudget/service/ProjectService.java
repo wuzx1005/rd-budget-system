@@ -116,11 +116,12 @@ public class ProjectService {
         validateStatus(request.status());
         String level = trimToNull(request.projectLevel());
         if (level != null && !DomainConstants.PROJECT_LEVELS.contains(level)) {
-            throw BusinessException.badRequest("VALIDATION_ERROR", "项目等级不合法，仅支持 S/A/B/C");
+            throw BusinessException.badRequest("VALIDATION_ERROR",
+                    "项目等级不合法，仅支持 新平台/高难度定制/中等难度定制/低难度定制/纯衍生");
         }
         String grade = trimToNull(request.customerGrade());
         if (grade != null && !DomainConstants.CUSTOMER_GRADES.contains(grade)) {
-            throw BusinessException.badRequest("VALIDATION_ERROR", "客户等级不合法，仅支持 A/B/C/D");
+            throw BusinessException.badRequest("VALIDATION_ERROR", "客户等级不合法，仅支持 S/A/B/C/D");
         }
         String node = trimToNull(request.currentNode());
         if (node != null && !isAllowedNode(node, request.status())) {

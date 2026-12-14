@@ -46,16 +46,41 @@ class ProjectServiceTest {
     void rejectsIllegalProjectLevelWith400() {
         BusinessException ex = assertThrows(BusinessException.class,
                 () -> service.create(request("TR4", "TR4", "立项完成", "A")));
-
         assertEquals("VALIDATION_ERROR", ex.getCode());
         assertEquals(HttpStatus.BAD_REQUEST, ex.getStatus());
-        assertEquals("项目等级不合法，仅支持 S/A/B/C", ex.getMessage());
+        assertEquals("项目等级不合法，仅支持 新平台/高难度定制/中等难度定制/低难度定制/纯衍生", ex.getMessage());
+
+        BusinessException legacy = assertThrows(BusinessException.class,
+                () -> service.create(request("S", "TR4", "立项完成", "A")));
+        assertEquals("VALIDATION_ERROR", legacy.getCode());
+    }
+
+    @Test
+    void acceptsAllLegalProjectLevels() {
+        when(projectRepository.existsById("R28001")).thenReturn(false);
+        when(projectRepository.save(any(Project.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        for (String level : List.of("新平台", "高难度定制", "中等难度定制", "低难度定制", "纯衍生")) {
+            ProjectDto dto = service.create(request(level, "TR4", "立项完成", "A"));
+            assertEquals(level, dto.projectLevel());
+        }
+    }
+
+    @Test
+    void acceptsAllLegalCustomerGrades() {
+        when(projectRepository.existsById("R28001")).thenReturn(false);
+        when(projectRepository.save(any(Project.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        for (String grade : List.of("S", "A", "B", "C", "D")) {
+            ProjectDto dto = service.create(request("新平台", "TR4", "立项完成", grade));
+            assertEquals(grade, dto.customerGrade());
+        }
     }
 
     @Test
     void rejectsIllegalCurrentNodeWith400() {
         BusinessException ex = assertThrows(BusinessException.class,
-                () -> service.create(request("S", "KO", "立项完成", "A")));
+                () -> service.create(request("新平台", "KO", "立项完成", "A")));
 
         assertEquals("VALIDATION_ERROR", ex.getCode());
         assertEquals(HttpStatus.BAD_REQUEST, ex.getStatus());
@@ -65,22 +90,23 @@ class ProjectServiceTest {
     @Test
     void rejectsIllegalCustomerGradeWith400() {
         BusinessException ex = assertThrows(BusinessException.class,
-                () -> service.create(request("S", "TR4", "立项完成", "E")));
+                () -> service.create(request("新平台", "TR4", "立项完成", "E")));
 
         assertEquals("VALIDATION_ERROR", ex.getCode());
         assertEquals(HttpStatus.BAD_REQUEST, ex.getStatus());
+        assertEquals("客户等级不合法，仅支持 S/A/B/C/D", ex.getMessage());
     }
 
     @Test
     void acceptsUninitiatedSentinelNodeOnlyForUninitiatedStatus() {
         BusinessException rejected = assertThrows(BusinessException.class,
-                () -> service.create(request("S", "未立项", "立项完成", "A")));
+                () -> service.create(request("新平台", "未立项", "立项完成", "A")));
         assertEquals("VALIDATION_ERROR", rejected.getCode());
 
         when(projectRepository.existsById("R28001")).thenReturn(false);
         when(projectRepository.save(any(Project.class))).thenAnswer(inv -> inv.getArgument(0));
-        ProjectDto dto = service.create(request("B", "未立项", "未立项", "A"));
-        assertEquals("B", dto.projectLevel());
+        ProjectDto dto = service.create(request("中等难度定制", "未立项", "未立项", "A"));
+        assertEquals("中等难度定制", dto.projectLevel());
         assertEquals("未立项", dto.currentNode());
     }
 
@@ -89,12 +115,13 @@ class ProjectServiceTest {
         when(projectRepository.existsById("R28001")).thenReturn(false);
         when(projectRepository.save(any(Project.class))).thenAnswer(inv -> inv.getArgument(0));
 
-        ProjectDto dto = service.create(request("S", "TR4a", "立项完成", "A"));
+        ProjectDto dto = service.create(request("高难度定制", "TR4a", "立项完成", "S"));
 
         ArgumentCaptor<Project> captor = ArgumentCaptor.forClass(Project.class);
         verify(projectRepository).save(captor.capture());
         Project saved = captor.getValue();
-        assertEquals("S", saved.getProjectLevel());
+        assertEquals("高难度定制", saved.getProjectLevel());
+        assertEquals("S", saved.getCustomerGrade());
         assertEquals("TR4a", saved.getCurrentNode());
         assertEquals(LocalDate.of(2026, 4, 30), saved.getTr4Date());
         assertEquals(LocalDate.of(2026, 7, 31), saved.getT0Date());

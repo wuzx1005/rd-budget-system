@@ -8,8 +8,9 @@ public final class DomainConstants {
     public static final List<String> PROJECT_STATUS_ORDER =
             List.of("未立项", "立项中", "立项完成", "开发中", "已结项");
 
-    public static final List<String> PROJECT_LEVELS = List.of("S", "A", "B", "C");
-    public static final List<String> CUSTOMER_GRADES = List.of("A", "B", "C", "D");
+    public static final List<String> PROJECT_LEVELS =
+            List.of("新平台", "高难度定制", "中等难度定制", "低难度定制", "纯衍生");
+    public static final List<String> CUSTOMER_GRADES = List.of("S", "A", "B", "C", "D");
     public static final List<String> CURRENT_NODES =
             List.of("Charter", "TR3", "TR4", "TR4a", "TR5", "TR6", "EWP");
     public static final String CURRENT_NODE_UNINITIATED = "未立项";
