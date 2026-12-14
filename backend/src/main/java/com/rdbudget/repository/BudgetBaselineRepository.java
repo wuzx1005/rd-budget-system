@@ -1,0 +1,56 @@
+package com.rdbudget.repository;
+
+import com.rdbudget.entity.BudgetBaseline;
+import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
+
+import java.math.BigDecimal;
+import java.time.LocalDateTime;
+import java.util.List;
+
+public interface BudgetBaselineRepository extends JpaRepository<BudgetBaseline, Long> {
+
+    List<BudgetBaseline> findByProjectIdAndVersionOrderBySubjectCodeAscPhaseAscMonthAscBearPartyAsc(
+            String projectId, Integer version);
+
+    @Query("select coalesce(sum(b.amount), 0) from BudgetBaseline b "
+            + "where b.projectId = :projectId and b.version = :version")
+    BigDecimal sumAmount(@Param("projectId") String projectId, @Param("version") Integer version);
+
+    @Query("select count(b) from BudgetBaseline b where b.projectId = :projectId and b.version = :version")
+    long countLines(@Param("projectId") String projectId, @Param("version") Integer version);
+
+    @Query("select coalesce(sum(b.amount), 0) from BudgetBaseline b "
+            + "where b.projectId = :projectId and b.version = :version and b.subjectCode = :subjectCode")
+    BigDecimal sumSubjectAmount(@Param("projectId") String projectId, @Param("version") Integer version,
+                                @Param("subjectCode") String subjectCode);
+
+    @Query("select b.subjectCode, coalesce(sum(b.amount), 0) from BudgetBaseline b "
+            + "where b.projectId = :projectId and b.version = :version group by b.subjectCode")
+    List<Object[]> sumBySubject(@Param("projectId") String projectId, @Param("version") Integer version);
+
+    @Modifying
+    @Query("delete from BudgetBaseline b where b.projectId = :projectId and b.version = :version "
+            + "and b.month = :month and b.bearParty = :bearParty")
+    int deleteSlice(@Param("projectId") String projectId, @Param("version") Integer version,
+                    @Param("month") String month, @Param("bearParty") String bearParty);
+
+    @Modifying
+    @Query("update BudgetBaseline b set b.status = :status "
+            + "where b.projectId = :projectId and b.version = :version")
+    int updateStatus(@Param("projectId") String projectId, @Param("version") Integer version,
+                     @Param("status") String status);
+
+    @Modifying
+    @Query("update BudgetBaseline b set b.status = :status, b.approvedBy = :approvedBy, b.approvedAt = :approvedAt "
+            + "where b.projectId = :projectId and b.version = :version")
+    int approveVersion(@Param("projectId") String projectId, @Param("version") Integer version,
+                       @Param("status") String status, @Param("approvedBy") String approvedBy,
+                       @Param("approvedAt") LocalDateTime approvedAt);
+
+    @Query("select coalesce(sum(b.amount), 0) from BudgetBaseline b, BudgetVersion v "
+            + "where v.projectId = b.projectId and v.version = b.version and v.status = '已批准'")
+    BigDecimal sumApprovedTotal();
+}

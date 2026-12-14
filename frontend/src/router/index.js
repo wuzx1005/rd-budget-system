@@ -1,0 +1,103 @@
+import { createRouter, createWebHistory } from 'vue-router'
+import { useUserStore } from '../stores/user'
+import MainLayout from '../layouts/MainLayout.vue'
+
+const routes = [
+  {
+    path: '/login',
+    name: 'login',
+    component: () => import('../views/LoginView.vue'),
+    meta: { title: '登录', public: true }
+  },
+  {
+    path: '/',
+    component: MainLayout,
+    redirect: '/dashboard',
+    children: [
+      {
+        path: 'dashboard',
+        name: 'dashboard',
+        component: () => import('../views/DashboardView.vue'),
+        meta: { title: '首页' }
+      },
+      {
+        path: 'projects',
+        name: 'projects',
+        component: () => import('../views/ProjectListView.vue'),
+        meta: { title: '项目管理' }
+      },
+      {
+        path: 'projects/new',
+        name: 'project-create',
+        component: () => import('../views/ProjectFormView.vue'),
+        meta: { title: '新建项目', roles: ['ADMIN', 'PMO'] }
+      },
+      {
+        path: 'projects/:projectId',
+        name: 'project-detail',
+        component: () => import('../views/ProjectDetailView.vue'),
+        meta: { title: '项目详情' }
+      },
+      {
+        path: 'projects/:projectId/edit',
+        name: 'project-edit',
+        component: () => import('../views/ProjectFormView.vue'),
+        meta: { title: '编辑项目', roles: ['ADMIN', 'PMO'] }
+      },
+      {
+        path: 'subjects',
+        name: 'subjects',
+        component: () => import('../views/SubjectListView.vue'),
+        meta: { title: '科目字典', roles: ['ADMIN', 'FINANCE', 'FIN_LEAD'] }
+      },
+      {
+        path: 'budgets/entry',
+        name: 'budget-entry',
+        component: () => import('../views/BudgetEntryView.vue'),
+        meta: { title: '预算录入', roles: ['ADMIN', 'FINANCE', 'PM'] }
+      },
+      {
+        path: 'budgets/review',
+        name: 'budget-review',
+        component: () => import('../views/BudgetReviewView.vue'),
+        meta: { title: '预算会审', roles: ['ADMIN', 'FIN_LEAD', 'AUDITOR'] }
+      },
+      {
+        path: '403',
+        name: 'forbidden',
+        component: () => import('../views/ForbiddenView.vue'),
+        meta: { title: '无权限' }
+      }
+    ]
+  },
+  {
+    path: '/:pathMatch(.*)*',
+    redirect: '/dashboard'
+  }
+]
+
+const router = createRouter({
+  history: createWebHistory(),
+  routes
+})
+
+router.beforeEach((to) => {
+  const store = useUserStore()
+  if (to.path === '/login') {
+    return store.isLoggedIn ? '/dashboard' : true
+  }
+  if (!store.isLoggedIn) {
+    return { path: '/login', query: { redirect: to.fullPath } }
+  }
+  const roles = to.meta?.roles
+  if (roles && !roles.includes(store.roleCode)) {
+    return '/403'
+  }
+  return true
+})
+
+router.afterEach((to) => {
+  document.title = to.meta?.title ? `${to.meta.title} · 研发项目预算管理系统` : '研发项目预算管理系统'
+})
+
+export default router

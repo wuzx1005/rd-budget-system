@@ -77,7 +77,7 @@
 | `controller` | REST 接口，参数校验，权限注解 |
 | `service` | 业务规则：预算版本状态机、防重、快照冻结、余额计算、审计 |
 | `repository` | Spring Data JPA Repository |
-| `entity` | 6 张表的实体 |
+| `entity` | 7 张表的实体（含预算版本头 `budget_version`） |
 | `dto` | 请求/响应 DTO |
 | `common` | 统一异常 `BusinessException(code, httpStatus, message)`、全局异常处理、分页结构 |
 
@@ -172,8 +172,11 @@ rd-budget-system/
 ```
 sys_user（独立，仅 role_code 标识角色）
 
-project 1 ──── * budget_baseline * ──── 1 subject
-   (project_id)      (project_id, version, subject_code, phase, month, bear_party)
+project 1 ──── * budget_version 1 ──── * budget_baseline * ──── 1 subject
+   (project_id)      (project_id, version)      (project_id, version, subject_code,
+                                                 phase, month, bear_party)
+
+budget_baseline.project_id + version 弱引用 budget_version(project_id, version)
 
 app_config（独立键值配置）
 audit_log（独立审计日志，entity_id 弱引用业务对象）
@@ -222,6 +225,22 @@ audit_log（独立审计日志，entity_id 弱引用业务对象）
 | owner_dept | VARCHAR(50) | NULL | 归口部门 |
 | budget_controllable | TINYINT(1) | NOT NULL DEFAULT 1 | 是否纳入预算管控（后续迭代余额硬管控用） |
 | enabled | TINYINT(1) | NOT NULL DEFAULT 1 | 启用/停用 |
+
+#### budget_version（预算版本头）
+
+> 实现阶段补充：仅靠明细行无法表达「空草稿」与版本级状态，故新增版本头表。`budget_baseline` 行的 `status` 仍与版本头保持一致（便于余额查询按行过滤）。
+
+| 字段 | 类型 | 约束 | 说明 |
+| --- | --- | --- | --- |
+| id | BIGINT | PK, AUTO_INCREMENT | 版本聚合标识，接口 `{id}` 即此值 |
+| project_id | VARCHAR(20) | NOT NULL, FK→project | |
+| version | INT | NOT NULL | 版本号，项目内唯一 |
+| status | VARCHAR(20) | NOT NULL | 草稿/会审中/已批准/已冻结 |
+| approved_by | VARCHAR(50) | NULL | 批准人 username |
+| approved_at | DATETIME | NULL | 批准时间 |
+| created_at | DATETIME | NOT NULL DEFAULT CURRENT_TIMESTAMP | |
+
+约束：`UNIQUE KEY uk_version_project (project_id, version)`；索引：`idx_version_status(status)`。
 
 #### budget_baseline（预算基线明细行）
 
@@ -456,7 +475,17 @@ audit_log（独立审计日志，entity_id 弱引用业务对象）
 }
 ```
 
-> 版本的 `id` 取该版本任意一行（通常 `MIN(budget_id)`）作为版本聚合标识；明细行本身仍以 budget_id 标识。
+> 版本的 `id` 为 `budget_version.id`（版本头主键）；明细行仍以 `budget_id` 标识。空草稿（无明细）也可通过版本头查询到。
+
+#### 10.1 GET /api/budget-versions（会审列表）
+
+查询参数：`status`（可选，如 `会审中`）、`page`（默认 1）、`size`（默认 10，上限 100）。按 `created_at desc, id desc` 排序，响应 200 为分页结构：
+
+```json
+{ "items": [VersionDto...], "total": 1, "page": 1, "size": 10 }
+```
+
+列表项与 #10 的 item 结构一致（不含 `lines`）。供预算会审页跨项目查看；AUDITOR 只读，批准/驳回按钮仅 ADMIN、FIN_LEAD 可见。
 
 #### 11. POST /api/projects/{projectId}/budget-versions
 
@@ -466,7 +495,7 @@ audit_log（独立审计日志，entity_id 弱引用业务对象）
 
 #### 12. GET /api/budget-versions/{id}
 
-`{id}` 为版本聚合 id（任意 budget_id）。响应 200：
+`{id}` 为版本聚合 id（`budget_version.id`）。响应 200：
 
 ```json
 {
@@ -777,7 +806,7 @@ R27001 用于 AC-01-2 / AC-01-3 演示；R27999 用于 AC-01-1「项目未立项
 6. 演示项目名称、客户等为演示数据，非真实业务数据。
 7. 项目删除仅 ADMIN 且项目下无预算版本时允许。
 8. JWT 有效期 8 小时；`JWT_SECRET` 通过环境变量注入（compose 中为开发默认值）。
-9. 版本聚合 id 使用该版本 `MIN(budget_id)`，明细行仍以 `budget_id` 标识。
+9. 新增 `budget_version` 版本头表承载版本级状态与空草稿；版本聚合 id 为 `budget_version.id`，明细行仍以 `budget_id` 标识。会审页跨项目列表接口 `GET /api/budget-versions`（见 10.1）为设计评审后补充。
 10. 首页「待办数」为占位卡片，本轮恒为 0；预算状态不设「已驳回」，驳回后回到草稿并记录驳回意见（「已驳回」红色标签用于后续迭代状态展示）。
 
 ---

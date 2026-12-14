@@ -1,0 +1,27 @@
+export const ROLE_LABELS = {
+  ADMIN: '管理员',
+  FINANCE: '财务专员',
+  FIN_LEAD: '财务负责人',
+  APPLICANT: '申请人',
+  PM: '项目经理',
+  PMO: 'PMO',
+  AUDITOR: '审计员'
+}
+
+export const ALL_ROLES = Object.keys(ROLE_LABELS)
+
+export const MENUS = [
+  { key: 'dashboard', title: '首页', path: '/dashboard', roles: ALL_ROLES },
+  { key: 'projects', title: '项目管理', path: '/projects', roles: ALL_ROLES },
+  { key: 'subjects', title: '科目字典', path: '/subjects', roles: ['ADMIN', 'FINANCE', 'FIN_LEAD'] },
+  { key: 'budget-entry', title: '预算录入', path: '/budgets/entry', roles: ['ADMIN', 'FINANCE', 'PM'] },
+  { key: 'budget-review', title: '预算会审', path: '/budgets/review', roles: ['ADMIN', 'FIN_LEAD', 'AUDITOR'] }
+]
+
+export function menusForRole(role) {
+  return MENUS.filter((menu) => menu.roles.includes(role))
+}
+
+export function hasRole(role, roles) {
+  return roles.includes(role)
+}
