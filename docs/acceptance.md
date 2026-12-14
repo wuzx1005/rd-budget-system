@@ -14,9 +14,9 @@
 | `5cf7cc5` | `docs: add acceptance report`（首次验收报告） |
 | `fd5d443` | **返工** `fix: align project enums/milestone dates and two-level phase-month budget grid`（枚举/里程碑日期/阶段-月份日历/两层表头录入/前后端/迁移 V2/单元测试） |
 | `3e92827` | **返工** `docs: update design, demo guide and README for rework` |
-| `<本轮文档提交>` | **返工** `docs: update test report and acceptance for rework`（本报告与测试报告，哈希见文末补记/最终提交） |
+| `32089e0` | **返工** `docs: update test report and acceptance for rework`（本报告与测试报告） |
 
-基线提交：`afd7d7f`（空仓库初始提交）。本轮返工代码提交为 `fd5d443`，文档提交为 `3e92827` 及本报告所在提交。
+基线提交：`afd7d7f`（空仓库初始提交）。本轮返工代码提交为 `fd5d443`，文档提交为 `3e92827`、`32089e0` 及记录本哈希的后续文档提交。
 
 ## 2. 改动文件清单
 
