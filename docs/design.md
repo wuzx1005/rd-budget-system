@@ -141,7 +141,7 @@ rd-budget-system/
 │       │                          # HealthController
 │       ├── main/resources/
 │       │   ├── application.yml
-│       │   └── db/migration/V1__init.sql   # DDL + 种子数据
+│       │   └── db/migration/V1__init.sql   # DDL + 种子数据（V2/V3 为返工增量迁移）
 │       └── test/java/com/rdbudget/         # 单元测试 + MockMvc 测试
 └── frontend/
     ├── package.json
@@ -182,9 +182,9 @@ app_config（独立键值配置）
 audit_log（独立审计日志，entity_id 弱引用业务对象）
 ```
 
-### 4.2 表结构（Flyway `V1__init.sql` + 返工增量 `V2__project_enums_and_milestone_dates.sql`）
+### 4.2 表结构（Flyway `V1__init.sql` + 返工增量 `V2__project_enums_and_milestone_dates.sql`、`V3__project_level_and_customer_grade_enum.sql`）
 
-> 迭代 1 返工说明：已执行过的 `V1__init.sql` 保持不变；项目枚举口径修正与里程碑日期字段通过新增 `V2__project_enums_and_milestone_dates.sql` 增量迁移（修改列注释、`ADD COLUMN tr4_date/t0_date/tr5_date`、修正 R27001/R27999 种子），旧库重新启动时自动按顺序执行 V1→V2。
+> 迭代 1 返工说明：已执行过的 `V1__init.sql` 保持不变；项目节点/里程碑日期通过 `V2__project_enums_and_milestone_dates.sql` 增量迁移（修改列注释、`ADD COLUMN tr4_date/t0_date/tr5_date`、修正 R27001/R27999 种子）；第 3 轮返工通过 `V3__project_level_and_customer_grade_enum.sql` 修正项目等级/客户等级列注释与种子。旧库重新启动时自动按顺序执行 V1→V2→V3。
 
 #### sys_user
 
@@ -205,9 +205,9 @@ audit_log（独立审计日志，entity_id 弱引用业务对象）
 | project_id | VARCHAR(20) | PK | 项目编号，如 `R27001` |
 | project_name | VARCHAR(100) | NOT NULL | 项目名称 |
 | platform | VARCHAR(50) | NULL | 平台 |
-| project_level | VARCHAR(20) | NULL | 项目等级：S / A / B / C（非法值 400） |
+| project_level | VARCHAR(20) | NULL | 项目等级：新平台 / 高难度定制 / 中等难度定制 / 低难度定制 / 纯衍生（非法值 400） |
 | customer | VARCHAR(100) | NULL | 客户 |
-| customer_grade | VARCHAR(10) | NULL | 客户等级：A / B / C / D（非法值 400） |
+| customer_grade | VARCHAR(10) | NULL | 客户等级：S / A / B / C / D（非法值 400） |
 | charter_date | DATE | NULL | 立项日期（阶段-月份日历起点：KO-TR4 起始月） |
 | tr4_date | DATE | NULL | TR4 节点日期（V2 新增，可空；KO-TR4 结束月 / TR4-T0 起始边界） |
 | t0_date | DATE | NULL | T0 节点日期（V2 新增，可空；TR4-T0 结束月 / T0-TR5 起始边界） |
@@ -298,9 +298,9 @@ audit_log（独立审计日志，entity_id 弱引用业务对象）
 **项目状态**（含先后序，预算录入要求 rank ≥ `立项完成`）：
 `未立项`(1) → `立项中`(2) → `立项完成`(3) → `开发中`(4) → `已结项`(5)。
 
-**项目等级** `project_level`：`S`、`A`、`B`、`C`（与研发门禁节点无关；非法值返回 400 `VALIDATION_ERROR`）。
+**项目等级** `project_level`：`新平台`、`高难度定制`、`中等难度定制`、`低难度定制`、`纯衍生`（与研发门禁节点无关；非法值返回 400 `VALIDATION_ERROR`）。
 
-**客户等级** `customer_grade`：`A`、`B`、`C`、`D`（非法值返回 400 `VALIDATION_ERROR`）。
+**客户等级** `customer_grade`：`S`、`A`、`B`、`C`、`D`（非法值返回 400 `VALIDATION_ERROR`）。
 
 **当前节点** `current_node`：`Charter`、`TR3`、`TR4`、`TR4a`、`TR5`、`TR6`、`EWP`；status=`未立项` 的项目节点保持哨兵值 `未立项`（哨兵值仅在 status=`未立项` 时允许，否则 400 `VALIDATION_ERROR`）。
 
@@ -431,7 +431,7 @@ audit_log（独立审计日志，entity_id 弱引用业务对象）
 {
   "items": [{
     "projectId": "R27001", "projectName": "R27001 智能终端研发项目",
-    "platform": "Android", "projectLevel": "S", "customer": "华为",
+    "platform": "Android", "projectLevel": "新平台", "customer": "华为",
     "customerGrade": "A", "charterDate": "2026-01-15",
     "tr4Date": "2026-04-30", "t0Date": "2026-07-31", "tr5Date": "2026-09-30",
     "currentNode": "TR4", "ewpDate": "2026-12-31", "status": "立项完成",
@@ -472,14 +472,14 @@ audit_log（独立审计日志，entity_id 弱引用业务对象）
 ```json
 {
   "projectId": "R27002", "projectName": "R27002 新项目", "platform": "Android",
-  "projectLevel": "A", "customer": "客户A", "customerGrade": "B",
+  "projectLevel": "高难度定制", "customer": "客户A", "customerGrade": "S",
   "charterDate": "2026-03-01", "tr4Date": "2026-06-30", "t0Date": "2026-09-30",
   "tr5Date": "2026-11-30", "ewpDate": "2027-03-01",
   "currentNode": "TR4a", "status": "立项完成"
 }
 ```
 
-响应 201：项目对象（回显 `tr4Date/t0Date/tr5Date`）。重复编号 → 409 `PROJECT_EXISTS`；`status` 非法、`projectLevel` 不在 S/A/B/C、`currentNode` 不在 Charter/TR3/TR4/TR4a/TR5/TR6/EWP（或未立项项目使用「未立项」之外的非法值/非未立项项目使用哨兵值）、`customerGrade` 不在 A/B/C/D 均返回 400 `VALIDATION_ERROR`。
+响应 201：项目对象（回显 `tr4Date/t0Date/tr5Date`）。重复编号 → 409 `PROJECT_EXISTS`；`status` 非法、`projectLevel` 不在 新平台/高难度定制/中等难度定制/低难度定制/纯衍生、`currentNode` 不在 Charter/TR3/TR4/TR4a/TR5/TR6/EWP（或未立项项目使用「未立项」之外的非法值/非未立项项目使用哨兵值）、`customerGrade` 不在 S/A/B/C/D 均返回 400 `VALIDATION_ERROR`。
 
 #### 6. PUT /api/projects/{projectId}
 
@@ -690,7 +690,7 @@ audit_log（独立审计日志，entity_id 弱引用业务对象）
 
 **项目列表**：单行筛选区（关键词/状态 + 查询/重置）+ 操作按钮行 + 分页表格（分页 10/20/50 条）；列：项目编号、名称、平台、等级、客户、状态、立项日期、操作（详情/编辑/删除，按角色显示）；「新建项目」按钮仅 ADMIN/PMO 可见；布局见 12.8.3。
 
-**项目表单**：新建/编辑共用；项目编号创建后只读；项目状态下拉（未立项/立项中/立项完成/开发中/已结项）；项目等级下拉固定 `S/A/B/C`；客户等级下拉固定 `A/B/C/D`；当前节点下拉固定 `Charter/TR3/TR4/TR4a/TR5/TR6/EWP`（状态为「未立项」时节点显示「未立项」哨兵项，切换状态时自动清理不合法节点）；日期选择器含立项日期、TR4 日期、T0 日期、TR5 日期、EWP 日期（均可空，`YYYY-MM-DD`）；必填校验；双列栅格、标签右对齐 120px、保存/取消在底部右侧；布局见 12.8.4。
+**项目表单**：新建/编辑共用；项目编号创建后只读；项目状态下拉（未立项/立项中/立项完成/开发中/已结项）；项目等级下拉固定 `新平台/高难度定制/中等难度定制/低难度定制/纯衍生`；客户等级下拉固定 `S/A/B/C/D`；当前节点下拉固定 `Charter/TR3/TR4/TR4a/TR5/TR6/EWP`（状态为「未立项」时节点显示「未立项」哨兵项，切换状态时自动清理不合法节点）；日期选择器含立项日期、TR4 日期、T0 日期、TR5 日期、EWP 日期（均可空，`YYYY-MM-DD`）；必填校验；双列栅格、标签右对齐 120px、保存/取消在底部右侧；布局见 12.8.4。
 
 **项目详情**：基本信息卡片（含 TR4/T0/TR5 节点日期）+ 预算版本列表（版本、状态、合计、批准人/时间）+ 各科目余额表（baseline/occupied/incurred/available）；布局见 12.8.5。
 
@@ -734,7 +734,7 @@ audit_log（独立审计日志，entity_id 弱引用业务对象）
 - backend 健康检查：`curl -fsS http://localhost:8081/api/health`（镜像内安装 curl 或使用 wget）。
 - backend Dockerfile：多阶段 `maven:3.9-eclipse-temurin-21` 构建 → `eclipse-temurin:21-jre` 运行，暴露 8081。
 - frontend Dockerfile：`node:20-alpine` 执行 `npm ci && npm run build` → `nginx:1.27-alpine`；`nginx.conf`：`location /api/ { proxy_pass http://backend:8081; }`，`try_files $uri $uri/ /index.html;`。
-- Flyway 在 backend 启动时自动按版本顺序执行 `V1__init.sql`、`V2__project_enums_and_milestone_dates.sql`（`spring.flyway.enabled=true`，`spring.jpa.hibernate.ddl-auto=none`）；旧库已执行 V1 时仅增量执行 V2。
+- Flyway 在 backend 启动时自动按版本顺序执行 `V1__init.sql`、`V2__project_enums_and_milestone_dates.sql`、`V3__project_level_and_customer_grade_enum.sql`（`spring.flyway.enabled=true`，`spring.jpa.hibernate.ddl-auto=none`）；旧库已执行 V1/V2 时仅增量执行未执行版本。
 
 ### 7.2 启动与验证
 
@@ -750,7 +750,7 @@ mysql -h 127.0.0.1 -P 33061 -uroot -proot123 rd_budget
 
 ---
 
-## 8. 种子数据（Flyway V1 + V2 返工修正）
+## 8. 种子数据（Flyway V1 + V2 + V3 返工修正）
 
 ### 8.1 账号（7）
 
@@ -791,10 +791,10 @@ mysql -h 127.0.0.1 -P 33061 -uroot -proot123 rd_budget
 
 | project_id | 名称 | 平台 | project_level | 客户/等级 | charter_date | tr4_date | t0_date | tr5_date | ewp_date | current_node | status |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| R27001 | R27001 智能终端研发项目 | Android | S | 华为 / A | 2026-01-15 | 2026-04-30 | 2026-07-31 | 2026-09-30 | 2026-12-31 | TR4 | 立项完成 |
-| R27999 | R27999 预研项目 | Linux | B | — / — | — | — | — | — | — | 未立项 | 未立项 |
+| R27001 | R27001 智能终端研发项目 | Android | 新平台 | 华为 / A | 2026-01-15 | 2026-04-30 | 2026-07-31 | 2026-09-30 | 2026-12-31 | TR4 | 立项完成 |
+| R27999 | R27999 预研项目 | Linux | 中等难度定制 | — / C | — | — | — | — | — | 未立项 | 未立项 |
 
-> V1 种子曾将 R27001 写成 `project_level='TR4'`、R27999 写成 `project_level='TR3'`（把项目等级与门禁节点混淆）；V2 增量迁移修正为 R27001 `project_level='S'`、`current_node='TR4'` 并补齐里程碑日期，R27999 `project_level='B'`、`current_node='未立项'`、里程碑日期为空。
+> V1 种子曾将 R27001 写成 `project_level='TR4'`、R27999 写成 `project_level='TR3'`（把项目等级与门禁节点混淆）；V2 增量迁移修正当前节点与里程碑日期；**V3 增量迁移（第 3 轮返工）**按业务口径再次修正：R27001 `project_level='新平台'`（客户华为，`customer_grade='A'` 保持不变）、R27999 `project_level='中等难度定制'`（`customer_grade` 由遗留 `-` 修正为 `C`）；当前节点与阶段-月份逻辑不受影响。
 
 R27001 用于 AC-01-2 / AC-01-3 演示（阶段月份切分为 12 个月分 4 组：KO-TR4 4 个月、TR4-T0 3 个月、T0-TR5 2 个月、TR5-维护 3 个月）；R27999 用于 AC-01-1「项目未立项」演示。
 
@@ -844,6 +844,7 @@ R27001 用于 AC-01-2 / AC-01-3 演示（阶段月份切分为 12 个月分 4 �
 | M2 | 项目主数据 + 科目字典 | `feat: project master data and subject dictionary` |
 | M3 | 预算基线录入 / 会审 / 版本冻结 + 余额 | `feat: budget baseline entry review and versioning` |
 | M4（返工） | 项目等级/当前节点枚举修正 + 里程碑日期 + 预算录入两层表头（阶段分组+月份列） | `fix: project enums and two-level phase-month budget grid` |
+| M5（返工第 3 轮） | 项目等级改为 新平台/高难度定制/中等难度定制/低难度定制/纯衍生，客户等级补 S 级，V3 迁移与前后端/测试/文档同步 | `fix: correct project level and customer grade enums` |
 
 各里程碑执行 `mvn test`（无本机 Maven 时用容器）与 `npm ci && npm run build`。
 
@@ -861,10 +862,12 @@ R27001 用于 AC-01-2 / AC-01-3 演示（阶段月份切分为 12 个月分 4 �
 8. JWT 有效期 8 小时；`JWT_SECRET` 通过环境变量注入（compose 中为开发默认值）。
 9. 新增 `budget_version` 版本头表承载版本级状态与空草稿；版本聚合 id 为 `budget_version.id`，明细行仍以 `budget_id` 标识。会审页跨项目列表接口 `GET /api/budget-versions`（见 10.1）为设计评审后补充。
 10. 首页「待办数」为占位卡片，本轮恒为 0；预算状态不设「已驳回」，驳回后回到草稿并记录驳回意见（「已驳回」红色标签用于后续迭代状态展示）。
-11. （返工）项目等级 `project_level` 取值 S/A/B/C，当前节点 `current_node` 取值 Charter/TR3/TR4/TR4a/TR5/TR6/EWP；`未立项` 项目节点保留哨兵值「未立项」，哨兵值仅在 `status='未立项'` 时通过校验，其余非法值返回 400 `VALIDATION_ERROR`；客户等级非法值同样 400。
+11. （返工第 3 轮）项目等级 `project_level` 取值 新平台/高难度定制/中等难度定制/低难度定制/纯衍生，客户等级 `customer_grade` 取值 S/A/B/C/D；当前节点 `current_node` 取值 Charter/TR3/TR4/TR4a/TR5/TR6/EWP；`未立项` 项目节点保留哨兵值「未立项」，哨兵值仅在 `status='未立项'` 时通过校验，其余非法值返回 400 `VALIDATION_ERROR`。
 12. （返工）阶段-月份切分按节点日期所在自然月：KO-TR4=charter 月~tr4 月，TR4-T0=tr4 次月~t0 月，T0-TR5=t0 次月~tr5 月，TR5-维护=tr5 次月~ewp 月；边界月归属前一阶段。项目缺少日期时对应阶段无月份，页面提示补充日期且不展示可录入表格；未立项项目不可录入。新增 `GET /api/projects/{projectId}/phase-months` 供两层表头渲染。
 13. （返工）保存/审批口径不变：仍按 `(project_id, version, subject_code, phase, month, bear_party)` 唯一保存；前端两层单元格 `(阶段, 月份)` 映射为 `phase`、`month`，保存时按承担方逐月调用 `PUT /api/budget-versions/{id}/lines`；V2.0 新建快照继续全量带入上一有效版本全部明细。
 14. （返工）不修改已执行的 `V1__init.sql`，通过 `V2__project_enums_and_milestone_dates.sql` 增量修正列注释、新增 `tr4_date/t0_date/tr5_date` 与种子数据，确保旧库升级与全新库初始化均成功。
+15. （返工第 3 轮）V2 已被占用，新增 `V3__project_level_and_customer_grade_enum.sql` 修正项目等级/客户等级列注释与两个种子项目；历史迁移脚本不改动，Flyway 版本唯一。
+16. （返工第 3 轮）R27999 客户等级原为遗留非法值 `-`，V3 一并修正为合法值 `C`；旧值或非法值进入编辑页时前端重置为空待选，保存非法枚举由后端返回 400。
 
 ---
 
@@ -1018,7 +1021,7 @@ R27001 用于 AC-01-2 / AC-01-3 演示（阶段月份切分为 12 个月分 4 �
 ├ 左侧菜单 220px ┬ 内容区 ────────────────────────────────────────────────────────┤
 │                 │ ┌ 区块标题「项目基本信息」（16px） ──────────────────────────┐ │
 │                 │ │ 项目编号 *  [__________]      项目名称 *  [______________] │ │
-│                 │ │ 平台        [__________]      项目等级    [S ▾]            │ │
+│                 │ │ 平台        [__________]      项目等级    [新平台 ▾]      │ │
 │                 │ │ 客户        [__________]      客户等级    [A ▾]            │ │
 │                 │ │ 立项日期    [2026-01-15]      当前节点    [TR4 ▾]          │ │
 │                 │ │ TR4 日期    [2026-04-30]      T0 日期     [2026-07-31]     │ │

@@ -50,7 +50,7 @@ Vite 开发服务器将 `/api` 代理到 `http://localhost:8081`。
 
 1. `admin / admin123` 登录，首页展示 4 张概览卡片；
 2. 项目管理 → R27001 → 新建预算版本 → 预算录入：两层表头（阶段分组 KO-TR4/TR4-T0/T0-TR5/TR5-维护 → 自然月列）按承担方填写金额并保存；
-   项目表单单据字段：项目等级 S/A/B/C、当前节点 Charter/TR3/TR4/TR4a/TR5/TR6/EWP、里程碑日期（立项/TR4/T0/TR5/EWP）；
+   项目表单单据字段：项目等级 新平台/高难度定制/中等难度定制/低难度定制/纯衍生、客户等级 S/A/B/C/D、当前节点 Charter/TR3/TR4/TR4a/TR5/TR6/EWP、里程碑日期（立项/TR4/T0/TR5/EWP）；
 3. 预算录入页提交会审；用 `finlead / 123456` 登录进入预算会审，查看明细后批准或驳回（驳回意见必填）；
 4. 批准后项目详情页的科目余额显示预算额，已占用/已发生为 0，版本状态冻结不可编辑；
 5. R27999 在预算录入中不可选，直接访问提示“项目未立项，不能录入预算”；已立项但缺少节点日期的项目提示补充日期、不展示录入表格。
@@ -58,7 +58,7 @@ Vite 开发服务器将 `/api` 代理到 `http://localhost:8081`。
 ## 目录结构
 
 ```
-backend/   Spring Boot 3 + JPA + Flyway（db/migration/V1__init.sql 含种子 + V2__project_enums_and_milestone_dates.sql 返工增量）
+backend/   Spring Boot 3 + JPA + Flyway（db/migration/V1__init.sql 含种子 + V2/V3 返工增量迁移）
 frontend/  Vue3 + Vite + Element Plus + Pinia
 docs/      迭代设计与 UI/UE 基线（design.md）
 ```
