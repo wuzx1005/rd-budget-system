@@ -30,6 +30,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyMap;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -81,7 +82,7 @@ class BudgetAdjustmentServiceTest {
         assertEquals(0, in.getDelta().compareTo(new BigDecimal("10000.00")));
         assertEquals(0, in.getAfterAmount().compareTo(new BigDecimal("10000.00")));
         verify(auditService).log(eq("ADJUST_CREATE"), eq("BUDGET_ADJUSTMENT"), anyString(),
-                anyString(), anyMap());
+                isNull(), anyMap());
     }
 
     @Test
