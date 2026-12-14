@@ -69,6 +69,12 @@ const routes = [
         meta: { title: '调整申请', roles: ['ADMIN', 'FINANCE'] }
       },
       {
+        path: 'budgets/adjustment-approval',
+        name: 'budget-adjustment-approval',
+        component: () => import('../views/BudgetAdjustmentApprovalView.vue'),
+        meta: { title: '调整审批', roles: ['ADMIN', 'FIN_LEAD', 'AUDITOR'] }
+      },
+      {
         path: '403',
         name: 'forbidden',
         component: () => import('../views/ForbiddenView.vue'),
