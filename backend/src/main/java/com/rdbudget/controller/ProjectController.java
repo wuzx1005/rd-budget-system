@@ -1,6 +1,7 @@
 package com.rdbudget.controller;
 
 import com.rdbudget.common.PageResult;
+import com.rdbudget.dto.ProjectDtos.ProjectCalendarDto;
 import com.rdbudget.dto.ProjectDtos.ProjectDto;
 import com.rdbudget.dto.ProjectDtos.ProjectRequest;
 import com.rdbudget.service.ProjectService;
@@ -40,6 +41,11 @@ public class ProjectController {
     @GetMapping("/{projectId}")
     public ProjectDto get(@PathVariable String projectId) {
         return projectService.get(projectId);
+    }
+
+    @GetMapping("/{projectId}/phase-months")
+    public ProjectCalendarDto phaseMonths(@PathVariable String projectId) {
+        return projectService.getPhaseMonths(projectId);
     }
 
     @PostMapping

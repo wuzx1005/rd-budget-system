@@ -5,6 +5,7 @@ import jakarta.validation.constraints.Size;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.List;
 
 public final class ProjectDtos {
 
@@ -19,8 +20,11 @@ public final class ProjectDtos {
             String customer,
             String customerGrade,
             LocalDate charterDate,
-            String currentNode,
+            LocalDate tr4Date,
+            LocalDate t0Date,
+            LocalDate tr5Date,
             LocalDate ewpDate,
+            String currentNode,
             String status,
             LocalDateTime createdAt,
             LocalDateTime updatedAt) {
@@ -34,8 +38,24 @@ public final class ProjectDtos {
             String customer,
             String customerGrade,
             LocalDate charterDate,
-            String currentNode,
+            LocalDate tr4Date,
+            LocalDate t0Date,
+            LocalDate tr5Date,
             LocalDate ewpDate,
+            String currentNode,
             @NotBlank(message = "项目状态不能为空") String status) {
+    }
+
+    public record PhaseMonthsDto(String phase, List<String> months) {
+    }
+
+    public record ProjectCalendarDto(
+            String projectId,
+            LocalDate charterDate,
+            LocalDate tr4Date,
+            LocalDate t0Date,
+            LocalDate tr5Date,
+            LocalDate ewpDate,
+            List<PhaseMonthsDto> phases) {
     }
 }

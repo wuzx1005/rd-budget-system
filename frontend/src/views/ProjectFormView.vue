@@ -50,6 +50,46 @@
             </el-form-item>
           </el-col>
           <el-col :span="12">
+            <el-form-item label="当前节点">
+              <el-select v-model="form.currentNode" placeholder="请选择当前节点" style="width: 100%">
+                <el-option v-for="node in nodeOptions" :key="node" :label="node" :value="node" />
+              </el-select>
+            </el-form-item>
+          </el-col>
+          <el-col :span="12">
+            <el-form-item label="TR4 日期">
+              <el-date-picker
+                v-model="form.tr4Date"
+                type="date"
+                value-format="YYYY-MM-DD"
+                placeholder="选择 TR4 日期"
+                style="width: 100%"
+              />
+            </el-form-item>
+          </el-col>
+          <el-col :span="12">
+            <el-form-item label="T0 日期">
+              <el-date-picker
+                v-model="form.t0Date"
+                type="date"
+                value-format="YYYY-MM-DD"
+                placeholder="选择 T0 日期"
+                style="width: 100%"
+              />
+            </el-form-item>
+          </el-col>
+          <el-col :span="12">
+            <el-form-item label="TR5 日期">
+              <el-date-picker
+                v-model="form.tr5Date"
+                type="date"
+                value-format="YYYY-MM-DD"
+                placeholder="选择 TR5 日期"
+                style="width: 100%"
+              />
+            </el-form-item>
+          </el-col>
+          <el-col :span="12">
             <el-form-item label="EWP 日期">
               <el-date-picker
                 v-model="form.ewpDate"
@@ -58,13 +98,6 @@
                 placeholder="选择 EWP 日期"
                 style="width: 100%"
               />
-            </el-form-item>
-          </el-col>
-          <el-col :span="12">
-            <el-form-item label="当前节点">
-              <el-select v-model="form.currentNode" placeholder="请选择当前节点" style="width: 100%">
-                <el-option v-for="node in nodeOptions" :key="node" :label="node" :value="node" />
-              </el-select>
             </el-form-item>
           </el-col>
           <el-col :span="12">
@@ -85,7 +118,7 @@
 </template>
 
 <script setup>
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { createProject, getProject, updateProject } from '../api/projects'
@@ -97,9 +130,9 @@ const saving = ref(false)
 const isEdit = computed(() => Boolean(route.params.projectId))
 
 const statusOptions = ['未立项', '立项中', '立项完成', '开发中', '已结项']
-const levelOptions = ['TR1', 'TR2', 'TR3', 'TR4', 'TR5']
+const levelOptions = ['S', 'A', 'B', 'C']
 const gradeOptions = ['A', 'B', 'C', 'D']
-const nodeOptions = ['KO', 'TR4', 'T0', 'TR5', '维护']
+const NODE_OPTIONS = ['Charter', 'TR3', 'TR4', 'TR4a', 'TR5', 'TR6', 'EWP']
 
 const form = reactive({
   projectId: '',
@@ -109,9 +142,22 @@ const form = reactive({
   customer: '',
   customerGrade: '',
   charterDate: null,
-  currentNode: '',
+  tr4Date: null,
+  t0Date: null,
+  tr5Date: null,
   ewpDate: null,
+  currentNode: '',
   status: '立项完成'
+})
+
+const nodeOptions = computed(() => (form.status === '未立项' ? ['未立项'] : NODE_OPTIONS))
+
+watch(() => form.status, (status) => {
+  if (status === '未立项') {
+    form.currentNode = '未立项'
+  } else if (form.currentNode === '未立项') {
+    form.currentNode = ''
+  }
 })
 
 const rules = {
@@ -124,6 +170,15 @@ onMounted(async () => {
   if (isEdit.value) {
     const { data } = await getProject(route.params.projectId)
     Object.assign(form, data)
+    if (!levelOptions.includes(form.projectLevel)) {
+      form.projectLevel = ''
+    }
+    if (!gradeOptions.includes(form.customerGrade)) {
+      form.customerGrade = ''
+    }
+    if (!nodeOptions.value.includes(form.currentNode)) {
+      form.currentNode = ''
+    }
   }
 })
 
@@ -142,8 +197,11 @@ async function save() {
       customer: form.customer,
       customerGrade: form.customerGrade,
       charterDate: form.charterDate,
-      currentNode: form.currentNode,
+      tr4Date: form.tr4Date,
+      t0Date: form.t0Date,
+      tr5Date: form.tr5Date,
       ewpDate: form.ewpDate,
+      currentNode: form.currentNode,
       status: form.status
     }
     if (isEdit.value) {

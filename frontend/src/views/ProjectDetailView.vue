@@ -10,6 +10,9 @@
         <el-descriptions-item label="客户">{{ project.customer || '—' }}</el-descriptions-item>
         <el-descriptions-item label="客户等级">{{ project.customerGrade || '—' }}</el-descriptions-item>
         <el-descriptions-item label="立项日期">{{ project.charterDate || '—' }}</el-descriptions-item>
+        <el-descriptions-item label="TR4 日期">{{ project.tr4Date || '—' }}</el-descriptions-item>
+        <el-descriptions-item label="T0 日期">{{ project.t0Date || '—' }}</el-descriptions-item>
+        <el-descriptions-item label="TR5 日期">{{ project.tr5Date || '—' }}</el-descriptions-item>
         <el-descriptions-item label="EWP 日期">{{ project.ewpDate || '—' }}</el-descriptions-item>
         <el-descriptions-item label="当前节点">{{ project.currentNode || '—' }}</el-descriptions-item>
         <el-descriptions-item label="项目状态">

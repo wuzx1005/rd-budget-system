@@ -23,3 +23,7 @@ export function deleteProject(projectId) {
 export function listProjectBalances(projectId) {
   return http.get(`/projects/${projectId}/balances`)
 }
+
+export function getPhaseMonths(projectId) {
+  return http.get(`/projects/${projectId}/phase-months`)
+}

@@ -38,6 +38,15 @@ public class Project {
     @Column(name = "charter_date")
     private LocalDate charterDate;
 
+    @Column(name = "tr4_date")
+    private LocalDate tr4Date;
+
+    @Column(name = "t0_date")
+    private LocalDate t0Date;
+
+    @Column(name = "tr5_date")
+    private LocalDate tr5Date;
+
     @Column(name = "current_node")
     private String currentNode;
 

@@ -3,6 +3,8 @@ package com.rdbudget.service;
 import com.rdbudget.common.BusinessException;
 import com.rdbudget.common.DomainConstants;
 import com.rdbudget.common.PageResult;
+import com.rdbudget.common.PhaseCalendar;
+import com.rdbudget.dto.ProjectDtos.ProjectCalendarDto;
 import com.rdbudget.dto.ProjectDtos.ProjectDto;
 import com.rdbudget.dto.ProjectDtos.ProjectRequest;
 import com.rdbudget.entity.Project;
@@ -58,6 +60,14 @@ public class ProjectService {
         return toDto(load(projectId));
     }
 
+    public ProjectCalendarDto getPhaseMonths(String projectId) {
+        Project project = load(projectId);
+        return new ProjectCalendarDto(project.getProjectId(), project.getCharterDate(), project.getTr4Date(),
+                project.getT0Date(), project.getTr5Date(), project.getEwpDate(),
+                PhaseCalendar.split(project.getCharterDate(), project.getTr4Date(),
+                        project.getT0Date(), project.getTr5Date(), project.getEwpDate()));
+    }
+
     @Transactional
     public ProjectDto create(ProjectRequest request) {
         if (!StringUtils.hasText(request.projectId())) {
@@ -67,7 +77,7 @@ public class ProjectService {
         if (projectRepository.existsById(projectId)) {
             throw BusinessException.conflict("PROJECT_EXISTS", "项目编号已存在");
         }
-        validateStatus(request.status());
+        validate(request);
         Project project = new Project();
         project.setProjectId(projectId);
         applyFields(project, request);
@@ -81,7 +91,7 @@ public class ProjectService {
     @Transactional
     public ProjectDto update(String projectId, ProjectRequest request) {
         Project project = load(projectId);
-        validateStatus(request.status());
+        validate(request);
         applyFields(project, request);
         project.setUpdatedAt(LocalDateTime.now());
         projectRepository.save(project);
@@ -102,28 +112,61 @@ public class ProjectService {
                 .orElseThrow(() -> BusinessException.notFound("PROJECT_NOT_FOUND", "项目不存在"));
     }
 
+    private void validate(ProjectRequest request) {
+        validateStatus(request.status());
+        String level = trimToNull(request.projectLevel());
+        if (level != null && !DomainConstants.PROJECT_LEVELS.contains(level)) {
+            throw BusinessException.badRequest("VALIDATION_ERROR", "项目等级不合法，仅支持 S/A/B/C");
+        }
+        String grade = trimToNull(request.customerGrade());
+        if (grade != null && !DomainConstants.CUSTOMER_GRADES.contains(grade)) {
+            throw BusinessException.badRequest("VALIDATION_ERROR", "客户等级不合法，仅支持 A/B/C/D");
+        }
+        String node = trimToNull(request.currentNode());
+        if (node != null && !isAllowedNode(node, request.status())) {
+            throw BusinessException.badRequest("VALIDATION_ERROR",
+                    "当前节点不合法，仅支持 Charter/TR3/TR4/TR4a/TR5/TR6/EWP");
+        }
+    }
+
     private void validateStatus(String status) {
         if (!DomainConstants.PROJECT_STATUS_ORDER.contains(status)) {
             throw BusinessException.badRequest("VALIDATION_ERROR", "项目状态不合法");
         }
     }
 
+    private boolean isAllowedNode(String node, String status) {
+        if (DomainConstants.CURRENT_NODES.contains(node)) {
+            return true;
+        }
+        return DomainConstants.CURRENT_NODE_UNINITIATED.equals(node)
+                && DomainConstants.CURRENT_NODE_UNINITIATED.equals(status);
+    }
+
     private void applyFields(Project project, ProjectRequest request) {
         project.setProjectName(request.projectName().trim());
-        project.setPlatform(request.platform());
-        project.setProjectLevel(request.projectLevel());
-        project.setCustomer(request.customer());
-        project.setCustomerGrade(request.customerGrade());
+        project.setPlatform(trimToNull(request.platform()));
+        project.setProjectLevel(trimToNull(request.projectLevel()));
+        project.setCustomer(trimToNull(request.customer()));
+        project.setCustomerGrade(trimToNull(request.customerGrade()));
         project.setCharterDate(request.charterDate());
-        project.setCurrentNode(request.currentNode());
+        project.setTr4Date(request.tr4Date());
+        project.setT0Date(request.t0Date());
+        project.setTr5Date(request.tr5Date());
+        project.setCurrentNode(trimToNull(request.currentNode()));
         project.setEwpDate(request.ewpDate());
         project.setStatus(request.status());
+    }
+
+    private String trimToNull(String value) {
+        return StringUtils.hasText(value) ? value.trim() : null;
     }
 
     private ProjectDto toDto(Project project) {
         return new ProjectDto(project.getProjectId(), project.getProjectName(), project.getPlatform(),
                 project.getProjectLevel(), project.getCustomer(), project.getCustomerGrade(),
-                project.getCharterDate(), project.getCurrentNode(), project.getEwpDate(),
+                project.getCharterDate(), project.getTr4Date(), project.getT0Date(), project.getTr5Date(),
+                project.getEwpDate(), project.getCurrentNode(),
                 project.getStatus(), project.getCreatedAt(), project.getUpdatedAt());
     }
 }
