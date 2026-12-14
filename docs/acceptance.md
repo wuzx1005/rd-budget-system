@@ -1,6 +1,6 @@
-# 迭代 1 验收报告（含返工）
+# 迭代 2 验收报告（预算调整留痕与审计，FR-04）
 
-- 迭代：第 1/4 轮　工程骨架 + 登录/RBAC + 项目主数据 + 科目字典 + 预算基线（FR-01）
+- 迭代：第 2/4 轮　预算调整留痕与审计（FR-04）
 - 分支：`main`　仓库：`wuzx1005/rd-budget-system`
 - 验收日期：2026-12-14
 
@@ -8,50 +8,39 @@
 
 | 提交 | 说明 |
 | --- | --- |
-| `eb9c4ed` / `e5be3bb` | `feat: add design docs`（`docs/design.md`，含 UI/UE 基线与线框图） |
-| `e7a963b` | `feat: budget baseline entry review and versioning`（迭代 1 全部实现，88 个文件） |
-| `660b727` | `test: add test report`（`docs/test-report.md`） |
-| `5cf7cc5` | `docs: add acceptance report`（首次验收报告） |
-| `fd5d443` | **返工** `fix: align project enums/milestone dates and two-level phase-month budget grid`（枚举/里程碑日期/阶段-月份日历/两层表头录入/前后端/迁移 V2/单元测试） |
-| `3e92827` | **返工** `docs: update design, demo guide and README for rework` |
-| `32089e0` | **返工** `docs: update test report and acceptance for rework`（本报告与测试报告） |
-| `1e8c3a1` | **返工第 3 轮** `fix: correct project level and customer grade enums`（项目等级/客户等级枚举修正、V3 迁移、前后端与单元测试） |
-| `26364f2` | **返工第 3 轮** `docs: update design, demo guide and test report for project grade enums`（设计/演示/测试文档 + 浏览器实测证据） |
-| `17ff032` | **返工第 3 轮** `docs: update acceptance report for project grade enums`（本报告） |
+| `fea6087` | `feat: add design docs`（`docs/design.md` 追加迭代 2 章节，设计步交付） |
+| `69c720f` | **M1** `feat: budget adjustment with conservation rules`（V4 迁移、调整实体/仓储/DTO、服务与守恒/上限/依据校验、调整 API、调整申请页与路由菜单） |
+| `fb396a0` | **M2** `feat: budget adjustment approval workflow`（调整审批列表与详情、批准/驳回流程） |
+| `beebcea` | **M3** `feat: audit trail search and reconciliation view`（对账控制器、审计检索页、对账视图与 CSV 导出、11 项新增单元测试） |
+| `e0cc2a0` | `fix: use typed adjustment id list in audit detail`（编译修复） |
+| `ebbfb82` | `fix: add explicit row types in reconciliation test stubs`（测试编译修复） |
+| `c0bfdc6` | `fix: expect null audit operator in unit test context`（单元测试断言修复） |
+| `900d710` | `test: add test report`（`docs/test-report.md` 迭代 2 自测报告） |
+| 本次文档提交 | `docs: add iteration 2 acceptance report`（本报告与 `docs/demo-guide.md` 迭代 2 演示指引） |
 
-基线提交：`afd7d7f`（空仓库初始提交）。第 2 轮返工代码提交为 `fd5d443`，文档提交为 `3e92827`、`32089e0`；第 3 轮返工代码提交为 `1e8c3a1`，文档提交 `26364f2`、`17ff032` 及记录本哈希的后续文档提交。
+## 2. 改动文件清单（相对 `fea6087`）
 
-## 2. 改动文件清单
+### 2.1 后端 `backend/`（Spring Boot 3.3.5 / Java 21 / Maven）
 
-### 2.1 根目录与文档
+- 迁移：`src/main/resources/db/migration/V4__budget_adjustment.sql`（`budget_adjustment` 表、索引/外键、`app_config` 新增 `adjust.subject_transfer_cap_ratio=0.20`；V1–V3 未改动）
+- 实体与仓储：`entity/BudgetAdjustment.java`；`repository/BudgetAdjustmentRepository.java`（配对组、Σ已批准 delta、按科目/状态计数、规格查询）；`repository/BudgetBaselineRepository.java`（按科目/承担方汇总方法）
+- DTO：`dto/AdjustmentDtos.java`（创建/批准/驳回请求、分组详情、记录、调整基线）；`dto/ReconciliationDtos.java`（对账视图/合计/导出）
+- 服务：`service/AppConfigService.java`（调剂上限比例配置，默认 0.20）；`service/ReconciliationService.java`（调整后预算、调整基线、对账视图、差异说明、CSV 导出）；`service/BudgetAdjustmentService.java`（三类调整创建与校验、提交冻结、批准/驳回、审计检索、详情、审计日志）
+- 接口：`controller/BudgetAdjustmentController.java`（创建/提交/批准/驳回/检索/详情/调整基线）；`controller/ReconciliationController.java`（对账视图/CSV 导出）
+- 通用：`common/DomainConstants.java`（调整状态/类型/动作常量）；`common/GlobalExceptionHandler.java`（405 `METHOD_NOT_ALLOWED`）
+- 单元测试：`src/test/java/com/rdbudget/service/BudgetAdjustmentServiceTest.java`（6 项）；`src/test/java/com/rdbudget/service/ReconciliationServiceTest.java`（5 项）
 
-- `.gitignore`、`README.md`（账号、端口、启动与验证）、`docker-compose.yml`
-- `docs/design.md`（系统总设计，含第 2/3 轮返工：4.2 项目字段/枚举、4.3 枚举与阶段-月份归属规则、5.2/5.3 阶段日历接口与校验示例、6.3 页面规格、8.3 种子数据、12.8.7 两层表头线框与假设 11–16）
-- `docs/demo-guide.md`（演示指引，含返工）、`docs/test-report.md`（测试报告，含返工复测结果）、`docs/acceptance.md`（本报告）
+### 2.2 前端 `frontend/`（Vue 3 + Vite 5 + Element Plus）
 
-### 2.2 后端 `backend/`（Spring Boot 3.3.5 / Java 21）
+- API：`src/api/adjustments.js`、`src/api/reconciliation.js`
+- 页面：`src/views/BudgetAdjustmentView.vue`（调整申请三类表单与实时守恒/上限预览、我的调整记录）；`src/views/BudgetAdjustmentApprovalView.vue`（调整审批列表/详情/批准/驳回）；`src/views/AuditSearchView.vue`（审计检索只读时间线）；`src/views/ReconciliationView.vue`（对账六列、合计、CSV 导出）
+- 路由/菜单/布局/格式化：`src/router/index.js`（4 条新路由与角色 `meta.roles`）；`src/constants/roles.js`（4 个新菜单项）；`src/layouts/MainLayout.vue`（菜单高亮）；`src/utils/format.js`（调整状态标签映射）
 
-- 构建与配置：`Dockerfile`、`.dockerignore`、`pom.xml`、`src/main/resources/application.yml`
-- 迁移：`src/main/resources/db/migration/V1__init.sql`（未改动）、`V2__project_enums_and_milestone_dates.sql`（第 2 轮：调整节点注释，新增 `tr4_date/t0_date/tr5_date`，迁移种子）、`V3__project_level_and_customer_grade_enum.sql`（第 3 轮：修正项目等级/客户等级列注释，R27001 新平台/A、R27999 中等难度定制/C）
-- 启动/配置：`RdBudgetApplication`、`config/SecurityConfig`
-- 通用：`common/{ApiError,BusinessException,DomainConstants,GlobalExceptionHandler,PageResult,PhaseCalendar}`（`DomainConstants` 增加枚举常量，`PhaseCalendar` 返工新增）
-- 安全：`security/{JwtService,JwtAuthFilter,CurrentUser,RestAuthHandlers}`
-- 实体（7 表）：`entity/{SysUser,Project,Subject,BudgetVersion,BudgetBaseline,AppConfig,AuditLog}`（`Project` 增加 3 个里程碑日期）
-- 仓储（7）：`repository/*Repository`
-- 服务（7）：`service/{AuthService,ProjectService,SubjectService,BudgetVersionService,BalanceService,DashboardService,AuditService}`（`ProjectService` 增加枚举校验与 `getPhaseMonths`）
-- 接口（8）：`controller/{Auth,Project,Subject,Budget,Balance,Dashboard,Health}Controller`（`ProjectController` 增加 `GET /api/projects/{projectId}/phase-months`）
-- DTO：`dto/{AuthDtos,ProjectDtos,SubjectDtos,BudgetDtos,BalanceDtos,DashboardSummary}`（`ProjectDtos` 增加日期字段与 `PhaseMonthsDto/ProjectCalendarDto`）
-- 单元测试（5 类 19 用例）：`src/test/java/com/rdbudget/{security/JwtServiceTest,service/BalanceServiceTest,service/BudgetVersionServiceTest,service/ProjectServiceTest,service/PhaseCalendarTest}`
+### 2.3 文档 `docs/`
 
-### 2.3 前端 `frontend/`（Vue 3 + Vite 5 + Element Plus）
-
-- 构建与部署：`Dockerfile`、`.dockerignore`、`nginx.conf`、`package.json`、`package-lock.json`、`vite.config.js`、`index.html`
-- 应用：`src/{main.js,App.vue}`、`router/index.js`、`stores/user.js`、`constants/roles.js`、`layouts/MainLayout.vue`、`styles/main.css`、`utils/format.js`
-- API：`src/api/{http,auth,projects,subjects,budgets,dashboard}.js`（`projects.js` 增加 `getPhaseMonths`）
-- 页面：`views/{Login,Dashboard,ProjectList,ProjectForm,ProjectDetail,SubjectList,BudgetEntry,BudgetReview,Forbidden}View.vue`
-  - `ProjectFormView.vue`：项目等级 新平台/高难度定制/中等难度定制/低难度定制/纯衍生、客户等级 S/A/B/C/D、当前节点 Charter/TR3/TR4/TR4a/TR5/TR6/EWP（未立项状态仅「未立项」）、TR4/T0/TR5 日期选择器、遗留非法值归一化；
-  - `ProjectListView.vue`：等级列展示新枚举（列宽 130）；`ProjectDetailView.vue`：展示项目等级/客户等级与 TR4/T0/TR5 日期；
-  - `BudgetEntryView.vue`：两层表头（4 阶段 → 自然月）、无月份选择器、左侧科目/参考数量与右侧行合计冻结、底部合计行、逐月切片保存、未立项/缺少日期提示。
+- `docs/design.md`（迭代 2 章节，设计步已交付，未改动）
+- `docs/test-report.md`（迭代 2 自测报告，已提交 `900d710`）
+- `docs/acceptance.md`（本报告）、`docs/demo-guide.md`（追加迭代 2 演示指引）
 
 ## 3. 启动与验证步骤
 
@@ -59,124 +48,76 @@
 
 ```bash
 docker compose up -d --build
+docker compose ps
 ```
 
-- 服务：mysql（宿主 33061）、backend（8081）、frontend（8080:80，nginx 代理 `/api/`）；
-- 等待 `docker compose ps` 中 mysql/backend 为 healthy，浏览器打开 http://localhost:8080；
-- Flyway 顺序执行 `V1__init.sql`、`V2__project_enums_and_milestone_dates.sql` 与 `V3__project_level_and_customer_grade_enum.sql`（旧库按未执行版本增量迁移）；
-- 账号：`admin / admin123`（其余 6 个账号密码 `123456`，见 README）。
+- 服务入口：前端 http://localhost:8080（nginx 代理 `/api`）、后端 http://localhost:8081（健康检查 `GET /api/health`）、MySQL localhost:33061（库 `rd_budget`）；
+- Flyway 启动时顺序执行 `V1__init.sql`、`V2__project_enums_and_milestone_dates.sql`、`V3__project_level_and_customer_grade_enum.sql`、`V4__budget_adjustment.sql`；V4 幂等补充 `adjust.subject_transfer_cap_ratio=0.20`；
+- 种子账号：`admin / admin123`（ADMIN），业务账号 `finance`（FINANCE）、`finlead`（FIN_LEAD）、`auditor`（AUDITOR）、`applicant`、`pm`、`pmo` 密码均为 `123456`。
 
-### 3.2 功能验收路径（详见 `docs/demo-guide.md`）
+### 3.2 功能验证路径（详见 `docs/demo-guide.md` 迭代 2 章节）
 
-1. `admin` 登录 → 首页 4 张卡片 → 左侧菜单按角色显示；
-2. `pmo` 新建项目 R27002：项目等级恰好 5 项（新平台/高难度定制/中等难度定制/低难度定制/纯衍生）、客户等级恰好 5 项（S/A/B/C/D）、当前节点 Charter/TR3/TR4/TR4a/TR5/TR6/EWP、里程碑日期（立项/TR4/T0/TR5/EWP）→ 检索/详情/编辑 → `admin` 删除；R27999 状态改为立项完成时节点清空需重选；
-3. 种子核对：R27001 项目等级 新平台、客户等级 A、节点 TR4、TR4 2026-04-30 / T0 2026-07-31 / TR5 2026-09-30 / EWP 2026-12-31；R27999 项目等级 中等难度定制、客户等级 C、节点未立项、日期为空；编辑页回填显示新枚举，旧值/非法值重置为空；
-4. `admin` 科目字典 14 项，停用「快递费」→ 录入页不再出现 → 恢复；
-5. `finance` 预算录入：选 R27001 → 新建版本 V1.0 → 两层表头（KO-TR4 2026-01~04 / TR4-T0 05~07 / T0-TR5 08~09 / TR5-维护 10~12），无月份选择器，金额初始为空，按承担方填写 → 保存 → 回显；
-6. R27999 在录入页禁用；清空 R27001 阶段日期后进入录入页显示缺少阶段日期提示且不展示表格；
-7. 提交会审 → `finlead` 会审：驳回（意见回显）→ 修改重新提交 → 批准；
-8. 项目详情显示已批准版本与科目余额；新建 V2.0 自动带入全部阶段×月份明细，批准后 V1.0 冻结；
-9. `auditor` 可查看会审明细，无批准/驳回按钮；
-10. 阶段日历与余额接口：
+1. `finance` 准备 R27001 基线：CERT 公司承担 ¥50,000 并提交会审，`finlead` 批准；
+2. **AC-04-1**：`finance` 调整申请 → 科目调剂 CERT→SAMPLE ¥10,000（原因必填）→ 预览显示守恒 Σdelta=0、上限 ¥10,000 → 保存草稿/提交；生成 2 条同 `pair_group` 记录（转出 −¥10,000 / 转入 +¥10,000），含 `operator` 与 `operated_at`；
+3. **AC-04-6**：再提交 CERT→SAMPLE ¥11,000 → 拒绝并提示「转出金额超出调剂上限 ¥10,000.00」（code `TRANSFER_CAP_EXCEEDED`）；
+4. **审批**：`finlead` 调整审批 → 查看分组详情与守恒提示 → 批准（或驳回，驳回原因必填）；批准后 delta 计入调整后预算；`auditor` 只读无审批按钮；
+5. **AC-04-3**：预算变更缺少原因或依据单据 → 前端表单校验 + 后端拒绝（`ADJUST_EVIDENCE_REQUIRED`/`VALIDATION_ERROR`）；
+6. **AC-04-2**：调整记录页面无编辑/删除入口；调用 `PUT/DELETE /api/budget-adjustments/{id}` 返回 405 `METHOD_NOT_ALLOWED`；
+7. **AC-04-4**：`auditor`/`finlead` 审计检索按 R27001 筛选返回全部调整时间线（项目/科目/操作人/时间段/类型/状态），展开可核对前金额、变动、后金额、五要素与审批信息；
+8. **AC-04-5**：对账视图选 R27001，六列齐全（预算基线公司承担、调整累计、占用 0、已发生 0、余额、差异说明）与合计行；调整累计可点击跳转审计检索；导出 CSV 含 UTF-8 BOM 表头与合计行；
+9. **审计日志**：`audit_log` 记录 `ADJUST_CREATE`、`ADJUST_SUBMIT`、`ADJUST_APPROVE`、`ADJUST_REJECT`（entity_type=`BUDGET_ADJUSTMENT`）。
+
+### 3.3 接口冒烟示例
 
 ```bash
-TOKEN=$(curl -s -X POST http://localhost:8081/api/auth/login \
-  -H 'Content-Type: application/json' \
-  -d '{"username":"admin","password":"admin123"}' | sed -E 's/.*"token":"([^"]+)".*/\1/')
-curl -s "http://localhost:8081/api/projects/R27001/phase-months" \
-  -H "Authorization: Bearer $TOKEN"
-curl -s "http://localhost:8081/api/balances?projectId=R27001&subjectCode=SAMPLE" \
-  -H "Authorization: Bearer $TOKEN"
+TOKEN=$(curl -s -X POST http://localhost:8081/api/auth/login   -H 'Content-Type: application/json'   -d '{"username":"finance","password":"123456"}' | sed -E 's/.*"token":"([^"]+)".*/\1/')
+# 调整基线（含调整后预算与调剂上限）
+curl -s http://localhost:8081/api/projects/R27001/adjustment-baseline -H "Authorization: Bearer $TOKEN"
+# 创建科目调剂
+curl -s -X POST http://localhost:8081/api/budget-adjustments   -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json'   -d '{"projectId":"R27001","adjustType":"科目调剂","fromSubjectCode":"CERT","toSubjectCode":"SAMPLE","amount":10000,"reason":"样机费用增加"}'
+# 对账视图与导出
+curl -s http://localhost:8081/api/projects/R27001/reconciliation -H "Authorization: Bearer $TOKEN"
+curl -s -OJ http://localhost:8081/api/projects/R27001/reconciliation/export -H "Authorization: Bearer $TOKEN"
+# 无删改通道
+curl -s -o /dev/null -w "%{http_code}\n" -X DELETE http://localhost:8081/api/budget-adjustments/1   -H "Authorization: Bearer $TOKEN"
 ```
-
-第一段期望返回 4 个阶段分组与 12 个自然月；第二段期望返回有效版本号与 `baseline`，`occupied/incurred` 为 0。
 
 ## 4. 功能对照需求清单
 
-### 4.1 业务规则
-
-| 编号 | 需求 | 实现与验证 | 结论 |
+| 需求 | 实现位置 | 验证 | 状态 |
 | --- | --- | --- | --- |
-| BR-01-1 | 仅「立项完成」及之后状态可录预算，否则提示「项目未立项」 | 后端 `PROJECT_NOT_INITIATED`，E2E 对 R27999 断言通过；前端禁用未立项项目并提示 | 满足 |
-| BR-01-2 | 科目×阶段×月份×承担方录入（4 阶段、公司/客户承担） | 两层表头按 (阶段, 月份) 写格；E2E 切片保存/回显/切片隔离与非法阶段/月份/重复维度 400 通过 | 满足 |
-| BR-01-3 | 草稿/会审中不计入余额，批准后计入 | 有效版本=max(已批准/已冻结)；E2E 批准后 SAMPLE baseline=180000、occupied=0 | 满足 |
-| BR-01-4 | 修正走新版本全量快照，不覆盖已批准版本 | V2.0 自动快照 V1 全部阶段×月份明细（5 行/230000）；V1 变已冻结 | 满足 |
-| BR-01-5 | 不预置金额；样机/手板显示参考数量提示 | 金额输入框初始为空；SAMPLE/TOOL_PROTO 参考数量提示 | 满足 |
-| BR-01-6（返工第 3 轮） | 项目枚举约束：项目等级 新平台/高难度定制/中等难度定制/低难度定制/纯衍生，客户等级 S/A/B/C/D，当前节点 Charter/TR3/TR4/TR4a/TR5/TR6/EWP（未立项项目为「未立项」） | 后端校验非法值 400；前端下拉与种子一致；E2E 非法等级（含历史 `S`、`TR4`）/客户等级 `E`/节点/哨兵冲突/遗留 `-` 均 400；V3 增量迁移旧库通过 | 满足 |
-| BR-01-7（返工） | 阶段-月份归属：KO-TR4 立项月~TR4 月；TR4-T0 TR4 次月~T0；T0-TR5 T0 次月~TR5；TR5-维护 TR5 次月~EWP | `PhaseCalendar` + `phase-months` 接口；R27001 拆分 4 组 12 月（01~04/05~07/08~09/10~12）；单元与 E2E 通过 | 满足 |
+| BR-04-1 三类调整写记录，只增不改不删，operator/operated_at 系统写入 | `BudgetAdjustmentService.create/submit/approve/reject`；`BudgetAdjustmentController` 仅创建/流转/查询；`GlobalExceptionHandler` 405；前端无删改入口 | 单元测试 `createsTransferPairWithConservedDeltas`、`submitFreezesLatestAdjustedBudget`；接口无 PUT/DELETE | 已实现 |
+| BR-04-2 调剂成对（同 pair_group，−X/+X），未成对拒绝提交 | `buildTransfer`/`saveGroup` 成对落库并写 `pair_group`；`submit/approve` 按配对组整体校验状态与守恒 | `createsTransferPairWithConservedDeltas`；审批页守恒提示 | 已实现 |
+| BR-04-3 预算变更必须 reason + evidence_doc | 前后端双校验；后端 `ADJUST_EVIDENCE_REQUIRED` | `budgetChangeRequiresEvidence` | 已实现 |
+| BR-04-4 审计检索支持项目/科目/操作人/时间段/类型，返回时间线与前后金额 | `BudgetAdjustmentService.search` Specification 过滤与排序；`AuditSearchView.vue` | 前端页面 + 后端检索实现；详见 `docs/test-report.md` | 已实现 |
+| BR-04-5 对账视图六列齐全，与明细一致 | `ReconciliationService.reconciliation/exportCsv`；`ReconciliationView.vue` | `reconciliationCombinesCompanyBaselineWithApprovedDeltas`、`exportCsvStartsWithBomAndContainsTotals` | 已实现 |
+| BR-04-6 转出金额 ≤ 转出科目调整后预算 × 20% | `AppConfigService.transferCapRatio()` + `ReconciliationService.adjustmentBaseline` 计算上限；创建/提交/批准三处复核 | `rejectsTransferAboveCap`、`adjustmentBaselineComputesTransferCap` | 已实现 |
+| AC-04-1 CERT −¥10,000 → SAMPLE +¥10,000 生成 2 条配对记录且守恒 | 科目调剂成对创建与审批 | `createsTransferPairWithConservedDeltas`（Σdelta=0、配对组、前后金额、审计） | 已实现/单测通过 |
+| AC-04-2 无修改/删除接口或 UI | 无对应端点与页面；异常处理返回 405 | `GlobalExceptionHandler.handleMethodNotSupported`；前端无删改入口 | 已实现 |
+| AC-04-3 变更缺 reason/evidence_doc 不可提交 | 前端表单校验 + 后端 `VALIDATION_ERROR`/`ADJUST_EVIDENCE_REQUIRED` | `budgetChangeRequiresEvidence` | 已实现/单测通过 |
+| AC-04-4 按 R27001 检索返回全部调整记录，时间线完整 | 审计检索按项目过滤、升序时间线、展开前后金额 | `search` 实现 + `AuditSearchView.vue` | 已实现 |
+| AC-04-5 对账视图查看/导出六列齐全，调整累计与明细可核对 | 对账视图与 CSV 导出、调整累计跳转审计检索 | `reconciliationCombinesCompanyBaselineWithApprovedDeltas`、`exportCsvStartsWithBomAndContainsTotals` | 已实现/单测通过 |
+| AC-04-6 CERT（基线 ¥50,000）转出 ¥11,000 拒绝并提示上限 | 上限=调整后预算×0.20；超限 `TRANSFER_CAP_EXCEEDED` | `rejectsTransferAboveCap`（提示「转出金额超出调剂上限 ¥10,000.00」） | 已实现/单测通过 |
+| 调整后预算 = 有效基线（公司承担）+ Σ已批准 delta | `ReconciliationService.adjustedBudget/reconciliation`；客户承担仅展示 | `reconciliationCombinesCompanyBaselineWithApprovedDeltas`、`varianceNoteMentionsPendingAdjustments` | 已实现/单测通过 |
+| 关键动作写 `audit_log` | `BudgetAdjustmentService` 写 `ADJUST_CREATE/SUBMIT/APPROVE/REJECT` | 单测验证 `ADJUST_CREATE`/`ADJUST_SUBMIT` 调用 | 已实现 |
 
-### 4.2 验收标准（AC）
+自测结果摘要（详见 `docs/test-report.md`）：后端容器 `mvn -B test` 30/30 通过（新增 11 项 + 迭代 1 回归 19 项）；前端 `npm ci` 与 `npm run build` 成功，产出 4 个新页面 chunk。
 
-| 编号 | 验收标准 | 验证方式 | 结论 |
-| --- | --- | --- | --- |
-| AC-01-1 | R27999 录入预算被拒并提示「项目未立项」 | E2E：创建版本返回 400 `PROJECT_NOT_INITIATED`；前端禁用与提示 | 通过 |
-| AC-01-2 | R27001 按科目×阶段×月份录入保存成功、明细齐全、无重复 | 两层表头 14 科目 × 12 自然月；E2E 跨阶段跨月份切片保存/回显合计正确 | 通过 |
-| AC-01-3 | 重复维度拦截提示 | E2E：同科目同阶段同月份重复行返回 400 `DUPLICATE_DIMENSION` | 通过 |
-| AC-01-4 | 草稿不计余额，finlead 批准后计入 | E2E：批准后 SAMPLE baseline=180000、occupied=0；V2 批准后随 V2.0 更新 | 通过 |
-| AC-01-5 | 录入页金额初始为空、工具栏无月份选择器、表头两层、合计行与冻结列 | 前端 `BudgetEntryView.vue` 实现 + `npm run build` 产物校验；E2E 数据链路 | 通过 |
-| AC-01-6（返工第 3 轮） | 项目等级/客户等级新枚举全链路一致（列表/详情/编辑回填），非法值 400，旧库可增量迁移 | 单元测试（5 合法等级 + 5 合法客户等级逐一断言、非法值 400）+ E2E 种子/非法值断言 + `rd_budget_upgrade` 库 V1→V2→V3 升级断言 + Compose 旧卷冒烟 + 浏览器实测 | 通过 |
-| AC-01-7（返工） | 预算录入两层表头（阶段→自然月）、无月份选择器、按承担方保存回显、V2.0 自动带入阶段×月份明细 | 单元测试（两层网格保存回显、快照）+ E2E（两层切片/回显/V2 快照）+ Compose 代理 `phase-months` 冒烟 | 通过 |
-| AC-01-8（新增） | 编辑项目页两个下拉恰好为业务口径 5+5 项，页面正常渲染并可回填 | headless Chrome 实测：登录→编辑 R27001，读取下拉选项与回填值，截图 `evidence/ui-*.png`，日志 `evidence/ui-verify.log` | 通过 |
-| AC-AUTH-1 | 未登录访问跳转 `/login`；JWT 失效 401 | 路由守卫 + axios 401 清理会话跳转 | 通过 |
-| AC-AUTH-2 | applicant 写预算 403；finance 审批 403 | E2E：申请人建项目 403、财务审批/改科目 403、审计员审批 403 | 通过 |
-| AC-AUTH-3 | 菜单按角色矩阵显隐 | `constants/roles.js` + 路由 meta 角色校验；403 页 | 通过 |
+## 5. 假设
 
-### 4.3 范围清单
+1. 对账视图“占用/已发生”在迭代 2 无立项占用与报销/结算数据源，按工单要求固定显示 0，余额=调整后预算；客户承担基线仅展示、不参与公司承担调整后预算计算。
+2. 单笔调剂上限 = 转出科目调整后预算 × `adjust.subject_transfer_cap_ratio`（默认 0.20），四舍五入到分；配置缺失/非法时回退 0.20。
+3. 科目调剂要求转出/转入科目不同且均为启用科目；单笔基线修正/预算变更金额不得为 0，且调整后金额不得为负。
+4. 审批权限：FINANCE/ADMIN 可创建与提交，FIN_LEAD/ADMIN 可批准与驳回，ADMIN/FINANCE/FIN_LEAD/AUDITOR 可查询，AUDITOR 只读。
+5. 调整记录仅允许流程字段（状态、审批人、审批时间、审批意见）随审批流转更新，业务字段（科目/金额/原因等）不提供修改或删除。
 
-| 需求 | 交付 |
-| --- | --- |
-| 工程骨架 / Flyway V1+V2+V3 / 7 表 / 种子 | 完成（7 账号、14 科目、2 项目、3 配置；V2 修正节点/日期，V3 修正项目等级/客户等级种子） |
-| 登录与 RBAC（7 角色） | 完成（JWT HS256 8h） |
-| 项目主数据 CRUD（含枚举与里程碑日期） | 完成（有预算数据拒删，仅 ADMIN 可删；非法枚举 400） |
-| 科目字典启停 | 完成（仅 ADMIN，停用后录入页隐藏） |
-| 预算基线全流程（两层表头录入） | 完成（草稿→会审中→已批准/已冻结、快照、审计） |
-| 阶段-月份日历接口 | 完成（`GET /api/projects/{projectId}/phase-months`） |
-| 余额接口（occupied/incurred=0） | 完成 |
-| 仪表盘 4 卡片 | 完成（待办为占位 0） |
-| audit_log | 完成（5 类动作） |
-| 不做项：预算调整、费用申请、报表、结算、外部对接 | 未实现（符合范围） |
+## 6. 遗留问题与限制
 
-## 5. 返工复测结果
+1. **端到端/浏览器冒烟未在本轮执行**：自测按步骤要求完成容器化单元测试与前端构建；`docker compose` 全链路与迭代 2 新页面交互建议在人工验收时按 `docs/demo-guide.md` 迭代 2 章节走查（含 AC-04-1/6、变更校验、审计检索与 CSV 导出）。
+2. **前端依赖审计**：`npm ci` 提示 2 个既有依赖漏洞（1 moderate / 1 high），未执行破坏性升级，建议后续迭代统一升级依赖。
+3. **前端主包体积**：主 chunk 约 1.08 MB 超过 Vite 500 kB 警告阈值，未做代码分割优化。
+4. **环境相关**：本机工作空间透明加密会令容器 bind-mount 读到密文源码，容器化构建统一通过 `git archive HEAD` 经 stdin 流式传源码；GitHub 推送偶发代理不稳定，已验证提交推送成功。正常环境不受影响。
 
-- 后端 `mvn test`（Docker/JDK21）：**BUILD SUCCESS，19/19 通过**（新增 5 合法项目等级、5 合法客户等级枚举断言），日志 `evidence/mvn-test.log`；
-- 后端打包 `mvn package -DskipTests`：成功，日志 `evidence/backend-package.log`；
-- 前端 `npm ci` + `npm run build`：成功（产物含新枚举表单与两层表头录入页），日志 `evidence/frontend-ci.log`、`evidence/frontend-build.log`；
-- API 端到端（独立 MySQL 8.0 + jar 容器，`e2e-api.sh`）：**92/92 断言通过**，含 R27001 新平台/A 与 R27999 中等难度定制/C 种子、非法枚举（含历史 `S`/客户等级 `E`）400、R27001 日历 4 组 12 月、两层切片保存回显、V2.0 快照、余额、审计与旧库 V2+V3 增量迁移，日志 `evidence/e2e-api.log`、脚本 `evidence/e2e-api.sh`；
-- `docker compose config -q` 通过；三容器（旧库卷）冒烟通过：Flyway history 1、2、3 均 success，nginx `/api/health` 200、登录成功、R27001 返回 `projectLevel=新平台/customerGrade=A`、R27999 返回 `中等难度定制/C`、SPA `/` 与 `/projects` 200，日志 `evidence/compose-verify.log`；
-- 浏览器实测（headless Chrome）：登录 → 编辑 R27001 → 下拉选项 projectLevels=5 项新口径、customerGrades=S/A/B/C/D，回填 新平台/A/TR4，详情展示正确；截图 `evidence/ui-login.png`、`ui-project-edit.png`、`ui-project-level-options.png`、`ui-customer-grade-options.png`、`ui-project-detail.png`，日志 `evidence/ui-verify.log`。
+## 7. 结论
 
-详见 `docs/test-report.md`。
-
-## 6. 遗留问题与假设
-
-### 6.1 已知问题
-
-1. 本机无法直连 Docker Hub 与 Maven Central：验证使用 `docker.m.daocloud.io` 基础镜像与阿里云 Maven 镜像；仓库保持标准镜像名，正常网络环境可直接构建。
-2. 本机透明加密代理曾将源码/前端产物置为密文；本轮浏览器实测前发现容器内 JS 为密文导致白屏，已通过宿主流式写入明文恢复并记录；提交前已扫描源码无密文。
-3. 前端主 chunk 约 1.07 MB（gzip 356 kB），未做代码分割；不影响功能。
-4. 浏览器自动化覆盖登录、编辑项目枚举与详情展示；预算录入表格仍建议按 `docs/demo-guide.md` 人工走查。
-
-### 6.2 假设（实现决策）
-
-1. 新增 `budget_version` 版本头表（第 7 张表），支撑空草稿与版本级状态/审批信息；明细唯一键仍为 `(project_id, version, subject_code, phase, month, bear_party)`。
-2. 增加全局会审列表接口 `GET /api/budget-versions`（status/page/size），供会审页使用。
-3. 会审列表与版本详情接口对所有已登录用户开放读取；前端菜单仅对 ADMIN/FIN_LEAD/AUDITOR 展示会审页。写操作与审批严格按角色限制。
-4. 「3 个月」按基础数据月份维度（`YYYY-MM`）实现，阶段固定 KO-TR4 / TR4-T0 / T0-TR5 / TR5-维护 四段。
-5. 迭代 1 的 `occupied`/`incurred` 恒为 0，待费用申请与结算迭代接入。
-6. 按步骤要求以单次 `feat:` 提交交付本迭代（工单 M1–M3 合并），提交信息采用 M3 语义。
-7. **（返工）** 阶段-月份归属按自然月闭区间：KO-TR4 = 立项月~TR4 月；其余阶段起始为上一节点次月、结束为下一节点当月；日期缺失或区间倒挂时对应阶段月份为空（不报错），页面提示缺少阶段日期。
-8. **（返工）** 既有 `V1__init.sql` 已执行不修改，枚举注释、种子修正与里程碑日期字段通过 `V2__project_enums_and_milestone_dates.sql` 增量迁移；旧库 `flyway_schema_history` 记录 V2 后自动升级。
-9. **（返工）** `project_level`、`customer_grade`、`current_node`、里程碑日期均允许为空（兼容存量数据）；非空时严格校验枚举；「未立项」哨兵节点仅当项目状态为「未立项」时合法，已立项项目该字段必须为 Charter/TR3/TR4/TR4a/TR5/TR6/EWP。
-10. **（返工第 3 轮）** 项目等级按业务口径修正为 新平台/高难度定制/中等难度定制/低难度定制/纯衍生；客户等级补 S 级为 S/A/B/C/D；V2 已占用，新增 `V3__project_level_and_customer_grade_enum.sql`，不改 V1/V2。
-11. **（返工第 3 轮）** R27999 客户等级原为遗留非法值 `-`，V3 统一修正为合法值 `C`（工单仅明确 R27001 保持 A，其余演示数据取合法值 C）。
-12. **（返工第 3 轮）** 编辑页遇到旧值/非法值时重置为空待选，不允许静默保留；保存非法枚举由后端返回 400 `VALIDATION_ERROR`。
-
-## 7. 验收检查清单
-
-- [ ] `docker compose up -d --build` 一键启动成功，三服务健康，Flyway V1/V2/V3 均成功
-- [ ] http://localhost:8080 使用 `admin/admin123` 登录成功
-- [ ] 项目表单/详情：项目等级 5 项新口径、客户等级 S/A/B/C/D、节点 Charter/TR3/TR4/TR4a/TR5/TR6/EWP、TR4/T0/TR5 日期，种子 R27001 新平台/A、R27999 中等难度定制/C
-- [ ] 预算录入两层表头（KO-TR4 01~04、TR4-T0 05~07、T0-TR5 08~09、TR5-维护 10~12），无月份选择器，左侧冻结与底部合计行正常
-- [ ] 6 条 AC + 3 条 AUTH + 2 条返工 AC + 浏览器枚举 AC 按 `docs/demo-guide.md` 走查通过
-- [ ] 会审批准后余额生效、V2 快照（含阶段×月份明细）与 V1 冻结符合预期
-- [ ] 接受 `docs/design.md`、`docs/test-report.md` 与本报告
+迭代 2 全部范围内功能（三类调整、守恒与上限校验、审批流、只读审计检索、对账六列视图与 CSV 导出、审计日志）已实现并提交推送 `main`；后端 30 项单元测试与前端生产构建通过。现提交人工验收批准。
