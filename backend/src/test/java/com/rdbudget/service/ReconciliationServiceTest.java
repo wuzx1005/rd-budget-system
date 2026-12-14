@@ -56,15 +56,15 @@ class ReconciliationServiceTest {
         when(subjectRepository.findByEnabledOrderBySubjectCodeAsc(true)).thenReturn(List.of(
                 subject("CERT", "认证费"), subject("SAMPLE", "样机")));
         when(baselineRepository.sumBySubjectAndBearParty("R27001", 1, DomainConstants.BEAR_PARTY_COMPANY))
-                .thenReturn(List.of(row("CERT", "50000.00"), row("SAMPLE", "0.00")));
+                .thenReturn(List.<Object[]>of(row("CERT", "50000.00"), row("SAMPLE", "0.00")));
         when(baselineRepository.sumBySubjectAndBearParty("R27001", 1, DomainConstants.BEAR_PARTY_CUSTOMER))
-                .thenReturn(List.of(row("CERT", "2000.00")));
+                .thenReturn(List.<Object[]>of(row("CERT", "2000.00")));
         when(adjustmentRepository.sumDeltaBySubject("R27001", DomainConstants.ADJUST_APPROVED))
-                .thenReturn(List.of(row("CERT", "-10000.00"), row("SAMPLE", "10000.00")));
+                .thenReturn(List.<Object[]>of(row("CERT", "-10000.00"), row("SAMPLE", "10000.00")));
         when(adjustmentRepository.countBySubjectAndStatus("R27001", DomainConstants.ADJUST_APPROVED))
-                .thenReturn(List.of(count("CERT", 1L), count("SAMPLE", 1L)));
+                .thenReturn(List.<Object[]>of(count("CERT", 1L), count("SAMPLE", 1L)));
         when(adjustmentRepository.countBySubjectAndStatus("R27001", DomainConstants.ADJUST_PENDING))
-                .thenReturn(List.of());
+                .thenReturn(List.<Object[]>of());
         when(appConfigService.transferCapRatio()).thenReturn(new BigDecimal("0.20"));
 
         ReconciliationDto result = service.reconciliation("R27001");
@@ -89,15 +89,15 @@ class ReconciliationServiceTest {
         when(subjectRepository.findByEnabledOrderBySubjectCodeAsc(true))
                 .thenReturn(List.of(subject("CERT", "认证费")));
         when(baselineRepository.sumBySubjectAndBearParty("R27001", 1, DomainConstants.BEAR_PARTY_COMPANY))
-                .thenReturn(List.of(row("CERT", "50000.00")));
+                .thenReturn(List.<Object[]>of(row("CERT", "50000.00")));
         when(baselineRepository.sumBySubjectAndBearParty("R27001", 1, DomainConstants.BEAR_PARTY_CUSTOMER))
-                .thenReturn(List.of());
+                .thenReturn(List.<Object[]>of());
         when(adjustmentRepository.sumDeltaBySubject("R27001", DomainConstants.ADJUST_APPROVED))
-                .thenReturn(List.of());
+                .thenReturn(List.<Object[]>of());
         when(adjustmentRepository.countBySubjectAndStatus("R27001", DomainConstants.ADJUST_APPROVED))
-                .thenReturn(List.of());
+                .thenReturn(List.<Object[]>of());
         when(adjustmentRepository.countBySubjectAndStatus("R27001", DomainConstants.ADJUST_PENDING))
-                .thenReturn(List.of(count("CERT", 2L)));
+                .thenReturn(List.<Object[]>of(count("CERT", 2L)));
         when(appConfigService.transferCapRatio()).thenReturn(new BigDecimal("0.20"));
 
         ReconciliationDto result = service.reconciliation("R27001");
@@ -112,9 +112,9 @@ class ReconciliationServiceTest {
         when(subjectRepository.findByEnabledOrderBySubjectCodeAsc(true))
                 .thenReturn(List.of(subject("CERT", "认证费")));
         when(baselineRepository.sumBySubjectAndBearParty("R27001", 1, DomainConstants.BEAR_PARTY_COMPANY))
-                .thenReturn(List.of(row("CERT", "50000.00")));
+                .thenReturn(List.<Object[]>of(row("CERT", "50000.00")));
         when(adjustmentRepository.sumDeltaBySubject("R27001", DomainConstants.ADJUST_APPROVED))
-                .thenReturn(List.of(row("CERT", "-10000.00")));
+                .thenReturn(List.<Object[]>of(row("CERT", "-10000.00")));
         when(appConfigService.transferCapRatio()).thenReturn(new BigDecimal("0.20"));
 
         AdjustmentBaselineDto result = service.adjustmentBaseline("R27001");
@@ -130,15 +130,15 @@ class ReconciliationServiceTest {
         when(subjectRepository.findByEnabledOrderBySubjectCodeAsc(true))
                 .thenReturn(List.of(subject("CERT", "认证费")));
         when(baselineRepository.sumBySubjectAndBearParty("R27001", 1, DomainConstants.BEAR_PARTY_COMPANY))
-                .thenReturn(List.of(row("CERT", "50000.00")));
+                .thenReturn(List.<Object[]>of(row("CERT", "50000.00")));
         when(baselineRepository.sumBySubjectAndBearParty("R27001", 1, DomainConstants.BEAR_PARTY_CUSTOMER))
-                .thenReturn(List.of());
+                .thenReturn(List.<Object[]>of());
         when(adjustmentRepository.sumDeltaBySubject("R27001", DomainConstants.ADJUST_APPROVED))
-                .thenReturn(List.of());
+                .thenReturn(List.<Object[]>of());
         when(adjustmentRepository.countBySubjectAndStatus("R27001", DomainConstants.ADJUST_APPROVED))
-                .thenReturn(List.of());
+                .thenReturn(List.<Object[]>of());
         when(adjustmentRepository.countBySubjectAndStatus("R27001", DomainConstants.ADJUST_PENDING))
-                .thenReturn(List.of());
+                .thenReturn(List.<Object[]>of());
         when(appConfigService.transferCapRatio()).thenReturn(new BigDecimal("0.20"));
 
         ReconciliationService.CsvExport export = service.exportCsv("R27001");
