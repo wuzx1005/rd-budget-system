@@ -1,6 +1,6 @@
 ALTER TABLE project
     MODIFY COLUMN status VARCHAR(20) NOT NULL
-    COMMENT = '项目状态：未立项/立项中/立项完成/开发中/进行中/已结项/待结算/已结算';
+    COMMENT '项目状态：未立项/立项中/立项完成/开发中/进行中/已结项/待结算/已结算';
 
 CREATE TABLE settlement (
     settlement_id    BIGINT        NOT NULL AUTO_INCREMENT,
