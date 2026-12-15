@@ -51,6 +51,7 @@ public class BudgetVersionService {
     private final AuditLogRepository auditLogRepository;
     private final AuditService auditService;
     private final ObjectMapper objectMapper;
+    private final SettlementService settlementService;
 
     public BudgetVersionService(BudgetVersionRepository versionRepository,
                                 BudgetBaselineRepository baselineRepository,
@@ -58,7 +59,8 @@ public class BudgetVersionService {
                                 SubjectRepository subjectRepository,
                                 AuditLogRepository auditLogRepository,
                                 AuditService auditService,
-                                ObjectMapper objectMapper) {
+                                ObjectMapper objectMapper,
+                                SettlementService settlementService) {
         this.versionRepository = versionRepository;
         this.baselineRepository = baselineRepository;
         this.projectRepository = projectRepository;
@@ -66,6 +68,7 @@ public class BudgetVersionService {
         this.auditLogRepository = auditLogRepository;
         this.auditService = auditService;
         this.objectMapper = objectMapper;
+        this.settlementService = settlementService;
     }
 
     public ProjectVersionsDto listVersions(String projectId) {
@@ -107,6 +110,7 @@ public class BudgetVersionService {
     @Transactional
     public VersionDto createVersion(String projectId) {
         Project project = loadProject(projectId);
+        settlementService.ensureNotLocked(projectId);
         ensureBudgetEligible(project);
         if (versionRepository.existsByProjectIdAndStatusIn(projectId,
                 List.of(DomainConstants.BUDGET_DRAFT, DomainConstants.BUDGET_IN_REVIEW))) {
@@ -149,6 +153,7 @@ public class BudgetVersionService {
     @Transactional
     public VersionDto saveLines(Long id, SaveLinesRequest request) {
         BudgetVersion version = loadVersion(id);
+        settlementService.ensureNotLocked(version.getProjectId());
         if (!DomainConstants.BUDGET_DRAFT.equals(version.getStatus())) {
             throw BusinessException.conflict("VERSION_NOT_EDITABLE", "当前版本不可编辑");
         }
@@ -215,6 +220,7 @@ public class BudgetVersionService {
     @Transactional
     public VersionDto submit(Long id) {
         BudgetVersion version = loadVersion(id);
+        settlementService.ensureNotLocked(version.getProjectId());
         if (!DomainConstants.BUDGET_DRAFT.equals(version.getStatus())) {
             throw BusinessException.conflict("INVALID_STATUS_TRANSITION", "仅草稿版本可提交会审");
         }
@@ -233,6 +239,7 @@ public class BudgetVersionService {
     @Transactional
     public VersionDto approve(Long id, ApproveRequest request) {
         BudgetVersion version = loadVersion(id);
+        settlementService.ensureNotLocked(version.getProjectId());
         if (!DomainConstants.BUDGET_IN_REVIEW.equals(version.getStatus())) {
             throw BusinessException.conflict("INVALID_STATUS_TRANSITION", "仅会审中版本可批准");
         }
@@ -267,6 +274,7 @@ public class BudgetVersionService {
     @Transactional
     public VersionDto returnToDraft(Long id, ReturnRequest request) {
         BudgetVersion version = loadVersion(id);
+        settlementService.ensureNotLocked(version.getProjectId());
         if (!DomainConstants.BUDGET_IN_REVIEW.equals(version.getStatus())) {
             throw BusinessException.conflict("INVALID_STATUS_TRANSITION", "仅会审中版本可驳回");
         }

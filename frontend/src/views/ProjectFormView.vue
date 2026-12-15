@@ -102,9 +102,18 @@
           </el-col>
           <el-col :span="12">
             <el-form-item label="项目状态" prop="status">
-              <el-select v-model="form.status" placeholder="请选择项目状态" style="width: 100%">
+              <el-select
+                v-if="!statusLocked"
+                v-model="form.status"
+                placeholder="请选择项目状态"
+                style="width: 100%"
+              >
                 <el-option v-for="status in statusOptions" :key="status" :label="status" :value="status" />
               </el-select>
+              <div v-else class="status-locked">
+                <el-tag :type="projectStatusType(form.status)">{{ form.status }}</el-tag>
+                <span class="text-muted status-locked-tip">项目处于结算状态，请到 EWP 结算页重开结算后修改</span>
+              </div>
             </el-form-item>
           </el-col>
         </el-row>
@@ -122,6 +131,7 @@ import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { createProject, getProject, updateProject } from '../api/projects'
+import { projectStatusType } from '../utils/format'
 
 const route = useRoute()
 const router = useRouter()
@@ -129,7 +139,8 @@ const formRef = ref(null)
 const saving = ref(false)
 const isEdit = computed(() => Boolean(route.params.projectId))
 
-const statusOptions = ['未立项', '立项中', '立项完成', '开发中', '已结项']
+const statusOptions = ['未立项', '立项中', '立项完成', '开发中', '进行中', '已结项']
+const STATUS_LOCKED = ['待结算', '已结算']
 const levelOptions = ['新平台', '高难度定制', '中等难度定制', '低难度定制', '纯衍生']
 const gradeOptions = ['S', 'A', 'B', 'C', 'D']
 const NODE_OPTIONS = ['Charter', 'TR3', 'TR4', 'TR4a', 'TR5', 'TR6', 'EWP']
@@ -151,6 +162,7 @@ const form = reactive({
 })
 
 const nodeOptions = computed(() => (form.status === '未立项' ? ['未立项'] : NODE_OPTIONS))
+const statusLocked = computed(() => STATUS_LOCKED.includes(form.status))
 
 watch(() => form.status, (status) => {
   if (status === '未立项') {
@@ -224,6 +236,17 @@ function cancel() {
 </script>
 
 <style scoped>
+.status-locked {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 32px;
+}
+
+.status-locked-tip {
+  line-height: 1.5;
+}
+
 .form-actions {
   display: flex;
   justify-content: flex-end;

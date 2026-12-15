@@ -74,6 +74,12 @@ const activeMenu = computed(() => {
   if (route.path.startsWith('/expenses')) {
     return '/expenses'
   }
+  if (route.path.startsWith('/reports')) {
+    return '/reports/execution'
+  }
+  if (route.path.startsWith('/settlements')) {
+    return '/settlements'
+  }
   return '/dashboard'
 })
 

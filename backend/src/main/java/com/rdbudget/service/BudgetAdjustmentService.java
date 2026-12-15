@@ -52,19 +52,22 @@ public class BudgetAdjustmentService {
     private final ReconciliationService reconciliationService;
     private final AppConfigService appConfigService;
     private final AuditService auditService;
+    private final SettlementService settlementService;
 
     public BudgetAdjustmentService(BudgetAdjustmentRepository adjustmentRepository,
                                    ProjectRepository projectRepository,
                                    SubjectRepository subjectRepository,
                                    ReconciliationService reconciliationService,
                                    AppConfigService appConfigService,
-                                   AuditService auditService) {
+                                   AuditService auditService,
+                                   SettlementService settlementService) {
         this.adjustmentRepository = adjustmentRepository;
         this.projectRepository = projectRepository;
         this.subjectRepository = subjectRepository;
         this.reconciliationService = reconciliationService;
         this.appConfigService = appConfigService;
         this.auditService = auditService;
+        this.settlementService = settlementService;
     }
 
     @Transactional
@@ -75,6 +78,7 @@ public class BudgetAdjustmentService {
             throw BusinessException.badRequest("VALIDATION_ERROR", "调整类型不合法");
         }
         Project project = loadProject(projectId);
+        settlementService.ensureNotLocked(projectId);
         String reason = normalizeReason(request.reason());
         String evidenceDoc = normalizeEvidence(request.evidenceDoc());
         String operator = CurrentUser.username();
@@ -97,6 +101,7 @@ public class BudgetAdjustmentService {
     @Transactional
     public AdjustmentGroupDto submit(Long adjustId) {
         List<BudgetAdjustment> group = loadGroup(adjustId);
+        ensureGroupNotLocked(group);
         ensureStatus(group, DomainConstants.ADJUST_DRAFT, "仅草稿调整可提交审批");
         revalidateAndFreeze(group);
         for (BudgetAdjustment record : group) {
@@ -111,6 +116,7 @@ public class BudgetAdjustmentService {
     @Transactional
     public AdjustmentGroupDto approve(Long adjustId, ApproveAdjustmentRequest request) {
         List<BudgetAdjustment> group = loadGroup(adjustId);
+        ensureGroupNotLocked(group);
         ensureStatus(group, DomainConstants.ADJUST_PENDING, "仅待审批调整可批准");
         validateTransferOnApproval(group);
         String remark = normalizeRemark(request == null ? null : request.remark());
@@ -131,6 +137,7 @@ public class BudgetAdjustmentService {
     @Transactional
     public AdjustmentGroupDto reject(Long adjustId, RejectAdjustmentRequest request) {
         List<BudgetAdjustment> group = loadGroup(adjustId);
+        ensureGroupNotLocked(group);
         ensureStatus(group, DomainConstants.ADJUST_PENDING, "仅待审批调整可驳回");
         String remark = normalizeRequiredRemark(request == null ? null : request.remark());
         String approver = CurrentUser.username();
@@ -398,6 +405,13 @@ public class BudgetAdjustmentService {
             return List.of(record);
         }
         return adjustmentRepository.findByPairGroupOrderByAdjustIdAsc(record.getPairGroup());
+    }
+
+    private void ensureGroupNotLocked(List<BudgetAdjustment> group) {
+        List<String> projectIds = group.stream().map(BudgetAdjustment::getProjectId).distinct().toList();
+        for (String projectId : projectIds) {
+            settlementService.ensureNotLocked(projectId);
+        }
     }
 
     private void ensureStatus(List<BudgetAdjustment> group, String expected, String message) {

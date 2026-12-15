@@ -5,8 +5,21 @@ import java.util.List;
 public final class DomainConstants {
 
     public static final String PROJECT_STATUS_INITIATED = "立项完成";
+    public static final String PROJECT_STATUS_IN_PROGRESS = "进行中";
+    public static final String PROJECT_STATUS_PENDING_SETTLEMENT = "待结算";
+    public static final String PROJECT_STATUS_SETTLED = "已结算";
     public static final List<String> PROJECT_STATUS_ORDER =
-            List.of("未立项", "立项中", "立项完成", "开发中", "已结项");
+            List.of("未立项", "立项中", "立项完成", "开发中", "进行中", "已结项", "待结算", "已结算");
+    public static final List<String> PROJECT_EDITABLE_STATUSES =
+            List.of("未立项", "立项中", "立项完成", "开发中", "进行中", "已结项");
+    public static final List<String> SETTLEMENT_MARKABLE_STATUSES =
+            List.of("立项完成", "开发中", "进行中");
+    public static final List<String> SETTLEMENT_LOCKED_STATUSES =
+            List.of("待结算", "已结算");
+
+    public static final String AUDIT_SETTLEMENT_PENDING = "SETTLEMENT_PENDING";
+    public static final String AUDIT_SETTLEMENT_CREATE = "SETTLEMENT_CREATE";
+    public static final String AUDIT_SETTLEMENT_REOPEN = "SETTLEMENT_REOPEN";
 
     public static final List<String> PROJECT_LEVELS =
             List.of("新平台", "高难度定制", "中等难度定制", "低难度定制", "纯衍生");
@@ -64,6 +77,10 @@ public final class DomainConstants {
 
     public static boolean isEffectiveStatus(String status) {
         return BUDGET_APPROVED.equals(status) || BUDGET_FROZEN.equals(status);
+    }
+
+    public static boolean isSettlementLocked(String status) {
+        return SETTLEMENT_LOCKED_STATUSES.contains(status);
     }
 
     public static String versionLabel(int version) {

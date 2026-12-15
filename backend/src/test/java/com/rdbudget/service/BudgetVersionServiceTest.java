@@ -57,6 +57,8 @@ class BudgetVersionServiceTest {
     private AuditService auditService;
     @Mock
     private ObjectMapper objectMapper;
+    @Mock
+    private SettlementService settlementService;
 
     @InjectMocks
     private BudgetVersionService service;
@@ -293,4 +295,52 @@ class BudgetVersionServiceTest {
         row.setCreatedAt(LocalDateTime.now());
         return row;
     }
+    @Test
+    void createVersionRejectsSettlementLockedProjectWith409() {
+        Project project = new Project();
+        project.setProjectId("R27001");
+        project.setStatus("待结算");
+        when(projectRepository.findById("R27001")).thenReturn(Optional.of(project));
+        org.mockito.Mockito.doThrow(BusinessException.conflict("SETTLEMENT_LOCKED",
+                        "项目已锁定结算，需先重开结算"))
+                .when(settlementService).ensureNotLocked("R27001");
+
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> service.createVersion("R27001"));
+
+        assertEquals("SETTLEMENT_LOCKED", ex.getCode());
+        assertEquals(409, ex.getStatus().value());
+        assertEquals("项目已锁定结算，需先重开结算", ex.getMessage());
+        verify(versionRepository, org.mockito.Mockito.never()).save(any(BudgetVersion.class));
+    }
+
+    @Test
+    void allVersionWriteMethodsRejectSettlementLockedProjectWith409() {
+        BudgetVersion draft = draftVersion(1L, "R27001", 1);
+        BudgetVersion review = draftVersion(2L, "R27001", 2);
+        review.setStatus(DomainConstants.BUDGET_IN_REVIEW);
+        when(versionRepository.findById(1L)).thenReturn(Optional.of(draft));
+        when(versionRepository.findById(2L)).thenReturn(Optional.of(review));
+        org.mockito.Mockito.doThrow(BusinessException.conflict("SETTLEMENT_LOCKED",
+                        "项目已锁定结算，需先重开结算"))
+                .when(settlementService).ensureNotLocked("R27001");
+
+        BusinessException saveLines = assertThrows(BusinessException.class,
+                () -> service.saveLines(1L, new SaveLinesRequest("2026-01", "公司承担",
+                        List.of(new EntryRequest("SAMPLE", "KO-TR4", new BigDecimal("100"))))));
+        BusinessException submit = assertThrows(BusinessException.class,
+                () -> service.submit(1L));
+        BusinessException approve = assertThrows(BusinessException.class,
+                () -> service.approve(2L, null));
+        BusinessException returnToDraft = assertThrows(BusinessException.class,
+                () -> service.returnToDraft(2L, null));
+
+        for (BusinessException ex : List.of(saveLines, submit, approve, returnToDraft)) {
+            assertEquals("SETTLEMENT_LOCKED", ex.getCode());
+            assertEquals(409, ex.getStatus().value());
+            assertEquals("项目已锁定结算，需先重开结算", ex.getMessage());
+        }
+        verify(versionRepository, org.mockito.Mockito.never()).save(any(BudgetVersion.class));
+    }
+
 }

@@ -4,6 +4,7 @@ import com.rdbudget.common.BusinessException;
 import com.rdbudget.common.DomainConstants;
 import com.rdbudget.common.PageResult;
 import com.rdbudget.common.PhaseCalendar;
+import com.rdbudget.dto.ProjectDtos;
 import com.rdbudget.dto.ProjectDtos.ProjectCalendarDto;
 import com.rdbudget.dto.ProjectDtos.ProjectDto;
 import com.rdbudget.dto.ProjectDtos.ProjectRequest;
@@ -28,10 +29,13 @@ public class ProjectService {
 
     private final ProjectRepository projectRepository;
     private final BudgetVersionRepository budgetVersionRepository;
+    private final SettlementService settlementService;
 
-    public ProjectService(ProjectRepository projectRepository, BudgetVersionRepository budgetVersionRepository) {
+    public ProjectService(ProjectRepository projectRepository, BudgetVersionRepository budgetVersionRepository,
+                          SettlementService settlementService) {
         this.projectRepository = projectRepository;
         this.budgetVersionRepository = budgetVersionRepository;
+        this.settlementService = settlementService;
     }
 
     public PageResult<ProjectDto> list(String keyword, String status, int page, int size) {
@@ -91,6 +95,7 @@ public class ProjectService {
     @Transactional
     public ProjectDto update(String projectId, ProjectRequest request) {
         Project project = load(projectId);
+        settlementService.ensureNotLocked(projectId);
         validate(request);
         applyFields(project, request);
         project.setUpdatedAt(LocalDateTime.now());
@@ -131,8 +136,9 @@ public class ProjectService {
     }
 
     private void validateStatus(String status) {
-        if (!DomainConstants.PROJECT_STATUS_ORDER.contains(status)) {
-            throw BusinessException.badRequest("VALIDATION_ERROR", "项目状态不合法");
+        if (!DomainConstants.PROJECT_EDITABLE_STATUSES.contains(status)) {
+            throw BusinessException.badRequest("VALIDATION_ERROR",
+                    "项目状态不合法，仅支持 未立项/立项中/立项完成/开发中/进行中/已结项");
         }
     }
 
@@ -164,10 +170,6 @@ public class ProjectService {
     }
 
     private ProjectDto toDto(Project project) {
-        return new ProjectDto(project.getProjectId(), project.getProjectName(), project.getPlatform(),
-                project.getProjectLevel(), project.getCustomer(), project.getCustomerGrade(),
-                project.getCharterDate(), project.getTr4Date(), project.getT0Date(), project.getTr5Date(),
-                project.getEwpDate(), project.getCurrentNode(),
-                project.getStatus(), project.getCreatedAt(), project.getUpdatedAt());
+        return ProjectDtos.toDto(project);
     }
 }

@@ -123,6 +123,18 @@ const routes = [
         meta: { title: '费用申请详情', roles: ['ADMIN', 'APPLICANT', 'FIN_LEAD', 'AUDITOR'] }
       },
       {
+        path: 'reports/execution',
+        name: 'budget-execution-report',
+        component: () => import('../views/BudgetExecutionReportView.vue'),
+        meta: { title: '执行报表' }
+      },
+      {
+        path: 'settlements',
+        name: 'settlements',
+        component: () => import('../views/SettlementView.vue'),
+        meta: { title: 'EWP 结算', roles: ['ADMIN', 'PMO'] }
+      },
+      {
         path: '403',
         name: 'forbidden',
         component: () => import('../views/ForbiddenView.vue'),

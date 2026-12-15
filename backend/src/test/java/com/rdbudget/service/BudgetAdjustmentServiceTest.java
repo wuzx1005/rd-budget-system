@@ -49,6 +49,8 @@ class BudgetAdjustmentServiceTest {
     private AppConfigService appConfigService;
     @Mock
     private AuditService auditService;
+    @Mock
+    private SettlementService settlementService;
 
     @InjectMocks
     private BudgetAdjustmentService service;
@@ -217,4 +219,45 @@ class BudgetAdjustmentServiceTest {
     private BudgetAdjustment saved(int index) {
         return savedRecords.get(index);
     }
+    @Test
+    void createRejectsSettlementLockedProjectWith409() {
+        stubProject();
+        org.mockito.Mockito.doThrow(BusinessException.conflict("SETTLEMENT_LOCKED",
+                        "项目已锁定结算，需先重开结算"))
+                .when(settlementService).ensureNotLocked("R27001");
+
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> service.create(new CreateAdjustmentRequest("R27001",
+                        DomainConstants.ADJUST_CHANGE, "SAMPLE", null, null, null,
+                        new BigDecimal("3000.00"), "客户追加需求", null)));
+
+        assertEquals("SETTLEMENT_LOCKED", ex.getCode());
+        assertEquals(409, ex.getStatus().value());
+        assertEquals("项目已锁定结算，需先重开结算", ex.getMessage());
+        verify(adjustmentRepository, org.mockito.Mockito.never()).save(any());
+    }
+
+    @Test
+    void groupActionsRejectSettlementLockedProjectWith409() {
+        BudgetAdjustment record = pendingRecord(DomainConstants.ADJUST_DRAFT);
+        when(adjustmentRepository.findById(7L)).thenReturn(Optional.of(record));
+        org.mockito.Mockito.doThrow(BusinessException.conflict("SETTLEMENT_LOCKED",
+                        "项目已锁定结算，需先重开结算"))
+                .when(settlementService).ensureNotLocked("R27001");
+
+        BusinessException submit = assertThrows(BusinessException.class,
+                () -> service.submit(7L));
+        BusinessException approve = assertThrows(BusinessException.class,
+                () -> service.approve(7L, null));
+        BusinessException reject = assertThrows(BusinessException.class,
+                () -> service.reject(7L, new RejectAdjustmentRequest("退回")));
+
+        for (BusinessException ex : List.of(submit, approve, reject)) {
+            assertEquals("SETTLEMENT_LOCKED", ex.getCode());
+            assertEquals(409, ex.getStatus().value());
+            assertEquals("项目已锁定结算，需先重开结算", ex.getMessage());
+        }
+        verify(adjustmentRepository, org.mockito.Mockito.never()).saveAll(any());
+    }
+
 }

@@ -32,6 +32,8 @@ class ProjectServiceTest {
     private ProjectRepository projectRepository;
     @Mock
     private BudgetVersionRepository budgetVersionRepository;
+    @Mock
+    private SettlementService settlementService;
 
     @InjectMocks
     private ProjectService service;
@@ -149,4 +151,43 @@ class ProjectServiceTest {
         assertEquals(List.of("2026-01", "2026-02", "2026-03", "2026-04"), calendar.phases().get(0).months());
         assertEquals(List.of("2026-10", "2026-11", "2026-12"), calendar.phases().get(3).months());
     }
+    @Test
+    void createAcceptsInProgressStatusAndRejectsSettlementStatuses() {
+        when(projectRepository.existsById("R28001")).thenReturn(false);
+        when(projectRepository.save(any(Project.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        ProjectDto dto = service.create(request("新平台", "EWP", "进行中", "A"));
+        assertEquals("进行中", dto.status());
+        assertEquals("EWP", dto.currentNode());
+
+        BusinessException pending = assertThrows(BusinessException.class,
+                () -> service.create(request("新平台", "EWP", "待结算", "A")));
+        assertEquals("VALIDATION_ERROR", pending.getCode());
+        assertEquals("项目状态不合法，仅支持 未立项/立项中/立项完成/开发中/进行中/已结项",
+                pending.getMessage());
+
+        BusinessException settled = assertThrows(BusinessException.class,
+                () -> service.create(request("新平台", "EWP", "已结算", "A")));
+        assertEquals("VALIDATION_ERROR", settled.getCode());
+    }
+
+    @Test
+    void updateRejectsSettlementLockedProjectWith409() {
+        Project project = new Project();
+        project.setProjectId("R27001");
+        project.setStatus("已结算");
+        when(projectRepository.findById("R27001")).thenReturn(Optional.of(project));
+        org.mockito.Mockito.doThrow(BusinessException.conflict("SETTLEMENT_LOCKED",
+                        "项目已锁定结算，需先重开结算"))
+                .when(settlementService).ensureNotLocked("R27001");
+
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> service.update("R27001", request("新平台", "EWP", "进行中", "A")));
+
+        assertEquals("SETTLEMENT_LOCKED", ex.getCode());
+        assertEquals(HttpStatus.CONFLICT, ex.getStatus());
+        assertEquals("项目已锁定结算，需先重开结算", ex.getMessage());
+        verify(projectRepository, org.mockito.Mockito.never()).save(any(Project.class));
+    }
+
 }

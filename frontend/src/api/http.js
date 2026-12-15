@@ -15,11 +15,26 @@ http.interceptors.request.use((config) => {
   return config
 })
 
+async function resolveErrorMessage(error) {
+  const data = error.response?.data
+  if (data instanceof Blob) {
+    try {
+      const parsed = JSON.parse(await data.text())
+      if (parsed?.message) {
+        return parsed.message
+      }
+    } catch (parseError) {
+      // 非 JSON 错误体时回退通用文案
+    }
+  }
+  return data?.message || '请求失败，请稍后重试'
+}
+
 http.interceptors.response.use(
   (response) => response,
-  (error) => {
+  async (error) => {
     const status = error.response?.status
-    const message = error.response?.data?.message || '请求失败，请稍后重试'
+    const message = await resolveErrorMessage(error)
     if (status === 401) {
       const store = useUserStore()
       store.clear()

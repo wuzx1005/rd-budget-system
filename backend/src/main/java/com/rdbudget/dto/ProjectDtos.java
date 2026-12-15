@@ -49,6 +49,14 @@ public final class ProjectDtos {
     public record PhaseMonthsDto(String phase, List<String> months) {
     }
 
+    public static ProjectDto toDto(com.rdbudget.entity.Project project) {
+        return new ProjectDto(project.getProjectId(), project.getProjectName(), project.getPlatform(),
+                project.getProjectLevel(), project.getCustomer(), project.getCustomerGrade(),
+                project.getCharterDate(), project.getTr4Date(), project.getT0Date(), project.getTr5Date(),
+                project.getEwpDate(), project.getCurrentNode(),
+                project.getStatus(), project.getCreatedAt(), project.getUpdatedAt());
+    }
+
     public record ProjectCalendarDto(
             String projectId,
             LocalDate charterDate,
