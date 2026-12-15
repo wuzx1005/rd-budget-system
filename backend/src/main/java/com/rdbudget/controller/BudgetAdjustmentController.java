@@ -36,13 +36,13 @@ public class BudgetAdjustmentController {
 
     @PostMapping("/budget-adjustments")
     @ResponseStatus(HttpStatus.CREATED)
-    @PreAuthorize("hasAnyRole('ADMIN','FINANCE')")
+    @PreAuthorize("hasAnyRole('ADMIN','FINANCE','APPLICANT','FIN_LEAD')")
     public AdjustmentGroupDto create(@Valid @RequestBody CreateAdjustmentRequest request) {
         return budgetAdjustmentService.create(request);
     }
 
     @PostMapping("/budget-adjustments/{adjustId}/submit")
-    @PreAuthorize("hasAnyRole('ADMIN','FINANCE')")
+    @PreAuthorize("hasAnyRole('ADMIN','FINANCE','APPLICANT','FIN_LEAD')")
     public AdjustmentGroupDto submit(@PathVariable Long adjustId) {
         return budgetAdjustmentService.submit(adjustId);
     }
@@ -62,7 +62,7 @@ public class BudgetAdjustmentController {
     }
 
     @GetMapping("/budget-adjustments")
-    @PreAuthorize("hasAnyRole('ADMIN','FINANCE','FIN_LEAD','AUDITOR')")
+    @PreAuthorize("hasAnyRole('ADMIN','FINANCE','APPLICANT','FIN_LEAD','AUDITOR')")
     public PageResult<AdjustmentRecordDto> search(@RequestParam(required = false) String projectId,
                                                   @RequestParam(required = false) String subjectCode,
                                                   @RequestParam(required = false) String operator,
@@ -78,13 +78,13 @@ public class BudgetAdjustmentController {
     }
 
     @GetMapping("/budget-adjustments/{adjustId}")
-    @PreAuthorize("hasAnyRole('ADMIN','FINANCE','FIN_LEAD','AUDITOR')")
+    @PreAuthorize("hasAnyRole('ADMIN','FINANCE','APPLICANT','FIN_LEAD','AUDITOR')")
     public AdjustmentGroupDto detail(@PathVariable Long adjustId) {
         return budgetAdjustmentService.detail(adjustId);
     }
 
     @GetMapping("/projects/{projectId}/adjustment-baseline")
-    @PreAuthorize("hasAnyRole('ADMIN','FINANCE','FIN_LEAD')")
+    @PreAuthorize("hasAnyRole('ADMIN','FINANCE','APPLICANT','FIN_LEAD')")
     public AdjustmentBaselineDto adjustmentBaseline(@PathVariable String projectId) {
         return reconciliationService.adjustmentBaseline(projectId);
     }

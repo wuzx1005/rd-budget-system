@@ -66,7 +66,7 @@ const routes = [
         path: 'budgets/adjustments',
         name: 'budget-adjustments',
         component: () => import('../views/BudgetAdjustmentView.vue'),
-        meta: { title: '调整申请', roles: ['ADMIN', 'FINANCE'] }
+        meta: { title: '调整申请', roles: ['ADMIN', 'FINANCE', 'APPLICANT', 'FIN_LEAD'] }
       },
       {
         path: 'budgets/adjustment-approval',
@@ -85,6 +85,42 @@ const routes = [
         name: 'budget-reconciliation',
         component: () => import('../views/ReconciliationView.vue'),
         meta: { title: '对账视图', roles: ['ADMIN', 'FINANCE', 'FIN_LEAD', 'AUDITOR'] }
+      },
+      {
+        path: 'expenses',
+        name: 'expenses',
+        component: () => import('../views/ExpenseRequestView.vue'),
+        meta: { title: '费用申请', roles: ['ADMIN', 'APPLICANT'] }
+      },
+      {
+        path: 'expenses/new',
+        name: 'expense-create',
+        component: () => import('../views/ExpenseFormView.vue'),
+        meta: { title: '新建费用申请', roles: ['ADMIN', 'APPLICANT'] }
+      },
+      {
+        path: 'expenses/approval',
+        name: 'expense-approval',
+        component: () => import('../views/ExpenseApprovalView.vue'),
+        meta: { title: '费用审批', roles: ['ADMIN', 'FIN_LEAD', 'AUDITOR'] }
+      },
+      {
+        path: 'expenses/:requestId/approval',
+        name: 'expense-approval-detail',
+        component: () => import('../views/ExpenseApprovalDetailView.vue'),
+        meta: { title: '费用审批详情', roles: ['ADMIN', 'FIN_LEAD', 'AUDITOR'] }
+      },
+      {
+        path: 'expenses/:requestId/edit',
+        name: 'expense-edit',
+        component: () => import('../views/ExpenseFormView.vue'),
+        meta: { title: '编辑费用申请', roles: ['ADMIN', 'APPLICANT'] }
+      },
+      {
+        path: 'expenses/:requestId',
+        name: 'expense-detail',
+        component: () => import('../views/ExpenseDetailView.vue'),
+        meta: { title: '费用申请详情', roles: ['ADMIN', 'APPLICANT', 'FIN_LEAD', 'AUDITOR'] }
       },
       {
         path: '403',

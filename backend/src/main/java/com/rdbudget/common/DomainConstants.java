@@ -41,6 +41,18 @@ public final class DomainConstants {
     public static final List<String> ADJUST_STATUSES =
             List.of(ADJUST_DRAFT, ADJUST_PENDING, ADJUST_APPROVED, ADJUST_REJECTED);
 
+    public static final String EXPENSE_DRAFT = "草稿";
+    public static final String EXPENSE_PENDING = "提交待审";
+    public static final String EXPENSE_OCCUPIED = "审批通过占用";
+    public static final String EXPENSE_PAID = "已支付核销";
+    public static final String EXPENSE_REJECTED = "已驳回";
+    public static final String EXPENSE_VOIDED = "已作废";
+    public static final List<String> EXPENSE_STATUSES = List.of(EXPENSE_DRAFT, EXPENSE_PENDING,
+            EXPENSE_OCCUPIED, EXPENSE_PAID, EXPENSE_REJECTED, EXPENSE_VOIDED);
+    public static final List<String> EXPENSE_OCCUPIED_STATUSES =
+            List.of(EXPENSE_PENDING, EXPENSE_OCCUPIED);
+    public static final String EXPENSE_INSUFFICIENT_LABEL = "余额不足-待补救";
+
     private DomainConstants() {
     }
 

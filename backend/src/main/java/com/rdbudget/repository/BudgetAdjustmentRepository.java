@@ -29,4 +29,7 @@ public interface BudgetAdjustmentRepository
             + "where a.projectId = :projectId and a.status = :status group by a.subjectCode")
     List<Object[]> countBySubjectAndStatus(@Param("projectId") String projectId,
                                            @Param("status") String status);
+
+    @Query("select coalesce(sum(a.delta), 0) from BudgetAdjustment a where a.status = :status")
+    BigDecimal sumDeltaByStatus(@Param("status") String status);
 }

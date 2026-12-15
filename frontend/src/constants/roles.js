@@ -19,7 +19,9 @@ export const MENUS = [
   { key: 'adjustment', title: '调整申请', path: '/budgets/adjustments', roles: ['ADMIN', 'FINANCE'] },
   { key: 'adjustment-approval', title: '调整审批', path: '/budgets/adjustment-approval', roles: ['ADMIN', 'FIN_LEAD', 'AUDITOR'] },
   { key: 'audit', title: '审计检索', path: '/budgets/audit', roles: ['ADMIN', 'FIN_LEAD', 'AUDITOR'] },
-  { key: 'reconciliation', title: '对账视图', path: '/budgets/reconciliation', roles: ['ADMIN', 'FINANCE', 'FIN_LEAD', 'AUDITOR'] }
+  { key: 'reconciliation', title: '对账视图', path: '/budgets/reconciliation', roles: ['ADMIN', 'FINANCE', 'FIN_LEAD', 'AUDITOR'] },
+  { key: 'expenses', title: '费用申请', path: '/expenses', roles: ['ADMIN', 'APPLICANT'] },
+  { key: 'expense-approval', title: '费用审批', path: '/expenses/approval', roles: ['ADMIN', 'FIN_LEAD', 'AUDITOR'] }
 ]
 
 export function menusForRole(role) {

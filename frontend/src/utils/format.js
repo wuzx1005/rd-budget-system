@@ -51,3 +51,18 @@ export const ADJUST_STATUS_TYPES = {
 export function adjustmentStatusType(status) {
   return ADJUST_STATUS_TYPES[status] || 'info'
 }
+
+export const EXPENSE_STATUS_TYPES = {
+  草稿: 'info',
+  提交待审: 'primary',
+  审批通过占用: 'success',
+  已支付核销: 'success',
+  已驳回: 'danger',
+  已作废: 'danger'
+}
+
+export function expenseStatusType(status) {
+  return EXPENSE_STATUS_TYPES[status] || 'info'
+}
+
+export const INSUFFICIENT_LABEL = '余额不足-待补救'

@@ -12,6 +12,7 @@ import com.rdbudget.entity.Subject;
 import com.rdbudget.repository.BudgetAdjustmentRepository;
 import com.rdbudget.repository.BudgetBaselineRepository;
 import com.rdbudget.repository.BudgetVersionRepository;
+import com.rdbudget.repository.ExpenseRequestRepository;
 import com.rdbudget.repository.ProjectRepository;
 import com.rdbudget.repository.SubjectRepository;
 import org.springframework.stereotype.Service;
@@ -39,6 +40,7 @@ public class ReconciliationService {
     private final BudgetVersionRepository versionRepository;
     private final BudgetBaselineRepository baselineRepository;
     private final BudgetAdjustmentRepository adjustmentRepository;
+    private final ExpenseRequestRepository expenseRequestRepository;
     private final AppConfigService appConfigService;
 
     public ReconciliationService(ProjectRepository projectRepository,
@@ -46,12 +48,14 @@ public class ReconciliationService {
                                  BudgetVersionRepository versionRepository,
                                  BudgetBaselineRepository baselineRepository,
                                  BudgetAdjustmentRepository adjustmentRepository,
+                                 ExpenseRequestRepository expenseRequestRepository,
                                  AppConfigService appConfigService) {
         this.projectRepository = projectRepository;
         this.subjectRepository = subjectRepository;
         this.versionRepository = versionRepository;
         this.baselineRepository = baselineRepository;
         this.adjustmentRepository = adjustmentRepository;
+        this.expenseRequestRepository = expenseRequestRepository;
         this.appConfigService = appConfigService;
     }
 
@@ -94,34 +98,46 @@ public class ReconciliationService {
                 .countBySubjectAndStatus(projectId, DomainConstants.ADJUST_APPROVED));
         Map<String, Long> pendingCounts = toCountMap(adjustmentRepository
                 .countBySubjectAndStatus(projectId, DomainConstants.ADJUST_PENDING));
+        Map<String, BigDecimal> occupiedMap = toSumMap(expenseRequestRepository
+                .sumBySubjectAndStatuses(projectId, DomainConstants.EXPENSE_OCCUPIED_STATUSES));
+        Map<String, BigDecimal> incurredMap = toSumMap(expenseRequestRepository
+                .sumBySubjectAndStatuses(projectId, java.util.List.of(DomainConstants.EXPENSE_PAID)));
         BigDecimal capRatio = appConfigService.transferCapRatio();
 
         List<Item> items = new ArrayList<>();
         BigDecimal totalCompany = ZERO;
         BigDecimal totalCustomer = ZERO;
         BigDecimal totalAdjustment = ZERO;
+        BigDecimal totalOccupied = ZERO;
+        BigDecimal totalIncurred = ZERO;
         for (Subject subject : enabledSubjects()) {
             String code = subject.getSubjectCode();
             BigDecimal company = valueOf(companyBaseline, code);
             BigDecimal customer = valueOf(customerBaseline, code);
             BigDecimal adjustment = scale2(valueOf(approvedDelta, code));
             BigDecimal adjusted = scale2(company.add(adjustment));
+            BigDecimal occupied = valueOf(occupiedMap, code);
+            BigDecimal incurred = valueOf(incurredMap, code);
+            BigDecimal balance = scale2(adjusted.subtract(occupied).subtract(incurred));
             long approvedCount = countOf(approvedCounts, code);
             long pendingCount = countOf(pendingCounts, code);
             items.add(new Item(code, subject.getSubjectName(), company, customer,
                     scale2(company.add(customer)), adjustment, adjusted,
-                    ZERO, ZERO, adjusted, approvedCount, pendingCount,
+                    occupied, incurred, balance, approvedCount, pendingCount,
                     varianceNote(adjustment, approvedCount, pendingCount)));
 
             totalCompany = totalCompany.add(company);
             totalCustomer = totalCustomer.add(customer);
             totalAdjustment = totalAdjustment.add(adjustment);
+            totalOccupied = totalOccupied.add(occupied);
+            totalIncurred = totalIncurred.add(incurred);
         }
 
         BigDecimal adjustedTotal = scale2(totalCompany.add(totalAdjustment));
+        BigDecimal balanceTotal = scale2(adjustedTotal.subtract(totalOccupied).subtract(totalIncurred));
         Totals totals = new Totals(scale2(totalCompany), scale2(totalCustomer),
                 scale2(totalCompany.add(totalCustomer)), scale2(totalAdjustment),
-                adjustedTotal, ZERO, ZERO, adjustedTotal);
+                adjustedTotal, scale2(totalOccupied), scale2(totalIncurred), balanceTotal);
 
         return new ReconciliationDto(project.getProjectId(), project.getProjectName(),
                 version, DomainConstants.versionLabel(version), capRatio, items, totals);
@@ -243,8 +259,13 @@ public class ReconciliationService {
 
     private Map<String, BigDecimal> toSumMap(List<Object[]> rows) {
         Map<String, BigDecimal> result = new HashMap<>();
+        if (rows == null) {
+            return result;
+        }
         for (Object[] row : rows) {
-            result.put((String) row[0], (BigDecimal) row[1]);
+            if (row[1] != null) {
+                result.put((String) row[0], (BigDecimal) row[1]);
+            }
         }
         return result;
     }

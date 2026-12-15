@@ -152,6 +152,7 @@ public class BudgetAdjustmentService {
                                                   String order, int page, int size) {
         int pageNumber = Math.max(page, 1);
         int pageSize = Math.min(Math.max(size, 1), 100);
+        String operatorFilter = CurrentUser.isApplicantOnly() ? CurrentUser.username() : operator;
         Specification<BudgetAdjustment> spec = (root, query, cb) -> cb.conjunction();
         if (StringUtils.hasText(projectId)) {
             spec = spec.and((root, query, cb) -> cb.equal(root.get("projectId"), projectId.trim()));
@@ -159,8 +160,9 @@ public class BudgetAdjustmentService {
         if (StringUtils.hasText(subjectCode)) {
             spec = spec.and((root, query, cb) -> cb.equal(root.get("subjectCode"), subjectCode.trim()));
         }
-        if (StringUtils.hasText(operator)) {
-            spec = spec.and((root, query, cb) -> cb.equal(root.get("operator"), operator.trim()));
+        if (StringUtils.hasText(operatorFilter)) {
+            String operatorValue = operatorFilter.trim();
+            spec = spec.and((root, query, cb) -> cb.equal(root.get("operator"), operatorValue));
         }
         if (StringUtils.hasText(adjustType)) {
             String type = adjustType.trim();
@@ -215,6 +217,12 @@ public class BudgetAdjustmentService {
 
     public AdjustmentGroupDto detail(Long adjustId) {
         List<BudgetAdjustment> group = loadGroup(adjustId);
+        if (CurrentUser.isApplicantOnly()) {
+            String current = CurrentUser.username();
+            if (current == null || !current.equals(group.get(0).getOperator())) {
+                throw BusinessException.forbidden("FORBIDDEN", "仅可查看本人的调整记录");
+            }
+        }
         return toGroup(group, loadProject(group.get(0).getProjectId()));
     }
 

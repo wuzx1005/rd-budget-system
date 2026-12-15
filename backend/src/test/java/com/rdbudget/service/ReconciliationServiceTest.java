@@ -10,6 +10,7 @@ import com.rdbudget.entity.Subject;
 import com.rdbudget.repository.BudgetAdjustmentRepository;
 import com.rdbudget.repository.BudgetBaselineRepository;
 import com.rdbudget.repository.BudgetVersionRepository;
+import com.rdbudget.repository.ExpenseRequestRepository;
 import com.rdbudget.repository.ProjectRepository;
 import com.rdbudget.repository.SubjectRepository;
 import org.junit.jupiter.api.Test;
@@ -44,6 +45,8 @@ class ReconciliationServiceTest {
     private BudgetBaselineRepository baselineRepository;
     @Mock
     private BudgetAdjustmentRepository adjustmentRepository;
+    @Mock
+    private ExpenseRequestRepository expenseRequestRepository;
     @Mock
     private AppConfigService appConfigService;
 
@@ -81,6 +84,38 @@ class ReconciliationServiceTest {
         assertEquals(1, cert.approvedAdjustCount());
         assertEquals("已批准 1 笔调整，累计 -10,000.00", cert.varianceNote());
         assertEquals(new BigDecimal("50000.00"), result.totals().adjustedBudget());
+    }
+
+    @Test
+    void reconciliationDeductsOccupiedAndIncurredExpenseAmounts() {
+        stubProjectAndVersion();
+        when(subjectRepository.findByEnabledOrderBySubjectCodeAsc(true))
+                .thenReturn(List.of(subject("CERT", "认证费")));
+        when(baselineRepository.sumBySubjectAndBearParty("R27001", 1, DomainConstants.BEAR_PARTY_COMPANY))
+                .thenReturn(List.<Object[]>of(row("CERT", "50000.00")));
+        when(baselineRepository.sumBySubjectAndBearParty("R27001", 1, DomainConstants.BEAR_PARTY_CUSTOMER))
+                .thenReturn(List.<Object[]>of());
+        when(adjustmentRepository.sumDeltaBySubject("R27001", DomainConstants.ADJUST_APPROVED))
+                .thenReturn(List.<Object[]>of());
+        when(adjustmentRepository.countBySubjectAndStatus("R27001", DomainConstants.ADJUST_APPROVED))
+                .thenReturn(List.<Object[]>of());
+        when(adjustmentRepository.countBySubjectAndStatus("R27001", DomainConstants.ADJUST_PENDING))
+                .thenReturn(List.<Object[]>of());
+        when(expenseRequestRepository.sumBySubjectAndStatuses("R27001", DomainConstants.EXPENSE_OCCUPIED_STATUSES))
+                .thenReturn(List.<Object[]>of(row("CERT", "3000.00")));
+        when(expenseRequestRepository.sumBySubjectAndStatuses("R27001", List.of(DomainConstants.EXPENSE_PAID)))
+                .thenReturn(List.<Object[]>of(row("CERT", "1000.00")));
+        when(appConfigService.transferCapRatio()).thenReturn(new BigDecimal("0.20"));
+
+        ReconciliationDto result = service.reconciliation("R27001");
+
+        ReconciliationDto.Item cert = result.items().get(0);
+        assertEquals(new BigDecimal("3000.00"), cert.occupied());
+        assertEquals(new BigDecimal("1000.00"), cert.incurred());
+        assertEquals(new BigDecimal("46000.00"), cert.balance());
+        assertEquals(new BigDecimal("3000.00"), result.totals().occupied());
+        assertEquals(new BigDecimal("1000.00"), result.totals().incurred());
+        assertEquals(new BigDecimal("46000.00"), result.totals().balance());
     }
 
     @Test

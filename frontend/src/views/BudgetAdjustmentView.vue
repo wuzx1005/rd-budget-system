@@ -189,6 +189,7 @@
 
 <script setup>
 import { computed, onMounted, reactive, ref } from 'vue'
+import { useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { listProjects } from '../api/projects'
 import {
@@ -201,6 +202,8 @@ import { useUserStore } from '../stores/user'
 import { adjustmentStatusType, formatAmount, formatDateTime } from '../utils/format'
 
 const STATUS_ORDER = ['未立项', '立项中', '立项完成', '开发中', '已结项']
+const ADJUST_TYPES = ['基线修正', '科目调剂', '预算变更']
+const route = useRoute()
 const userStore = useUserStore()
 
 const projects = ref([])
@@ -299,10 +302,52 @@ function signed(value) {
 async function loadProjects() {
   const { data } = await listProjects({ page: 1, size: 100 })
   projects.value = data.items
+  const queryProjectId = typeof route.query.projectId === 'string' ? route.query.projectId : ''
+  if (queryProjectId) {
+    const target = data.items.find((item) => item.projectId === queryProjectId && eligible(item.status))
+    if (target) {
+      projectId.value = target.projectId
+      await loadBaseline()
+      await applyQueryPrefill()
+    } else {
+      ElMessage({ message: '预填项目不存在或不满足调整条件，请手动选择', type: 'warning', duration: 3000 })
+    }
+    return
+  }
   const preferred = data.items.find((item) => item.projectId === 'R27001' && eligible(item.status))
   if (preferred) {
     projectId.value = preferred.projectId
     await loadBaseline()
+  }
+}
+
+async function applyQueryPrefill() {
+  const queryTab = typeof route.query.tab === 'string' ? route.query.tab : ''
+  if (queryTab && ADJUST_TYPES.includes(queryTab)) {
+    formType.value = queryTab
+  }
+  if (!baseline.value) {
+    return
+  }
+  const nextFormType = formType.value
+  if (nextFormType === '科目调剂') {
+    const toCode = typeof route.query.toSubjectCode === 'string' ? route.query.toSubjectCode : ''
+    if (toCode) {
+      if (subjectItems.value.some((item) => item.subjectCode === toCode)) {
+        form.toSubjectCode = toCode
+      } else {
+        ElMessage({ message: `科目 ${toCode} 不在当前项目有效预算中，未预填`, type: 'warning', duration: 3000 })
+      }
+    }
+    return
+  }
+  const subjectCode = typeof route.query.subjectCode === 'string' ? route.query.subjectCode : ''
+  if (subjectCode) {
+    if (subjectItems.value.some((item) => item.subjectCode === subjectCode)) {
+      form.subjectCode = subjectCode
+    } else {
+      ElMessage({ message: `科目 ${subjectCode} 不在当前项目有效预算中，未预填`, type: 'warning', duration: 3000 })
+    }
   }
 }
 

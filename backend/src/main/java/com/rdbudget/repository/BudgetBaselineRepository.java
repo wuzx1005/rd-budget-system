@@ -68,4 +68,10 @@ public interface BudgetBaselineRepository extends JpaRepository<BudgetBaseline, 
     @Query("select coalesce(sum(b.amount), 0) from BudgetBaseline b, BudgetVersion v "
             + "where v.projectId = b.projectId and v.version = b.version and v.status = '已批准'")
     BigDecimal sumApprovedTotal();
+
+    @Query("select coalesce(sum(b.amount), 0) from BudgetBaseline b, BudgetVersion v "
+            + "where v.projectId = b.projectId and v.version = b.version and v.status in :statuses "
+            + "and b.bearParty = :bearParty")
+    BigDecimal sumEffectiveAmountByBearParty(@Param("statuses") java.util.List<String> statuses,
+                                             @Param("bearParty") String bearParty);
 }
