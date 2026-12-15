@@ -117,3 +117,74 @@ curl -s "http://localhost:8081/api/balances?projectId=R27001&subjectCode=SAMPLE"
 ## 7. 审计日志
 
 查询 `audit_log` 可看到调整关键动作：`ADJUST_CREATE`、`ADJUST_SUBMIT`、`ADJUST_APPROVE`、`ADJUST_REJECT`（entity_type=`BUDGET_ADJUSTMENT`，含配对组、科目、金额、状态等详情）。
+
+---
+
+# 迭代 3 演示指引（费用申请 + 实时余额 + 余额不足软提示与两条补救路径）
+
+> 前置：`docker compose up -d --build` 完成，Flyway 新增执行 `V5__expense_request.sql`（创建 `expense_request`、`balance_lock` 表，并兜底 `balance.hard_block_enabled=false`）。建议使用全新库或此前未产生费用数据的 R27001。演示账号：`applicant / 123456`（APPLICANT）、`finlead / 123456`（FIN_LEAD）、`admin / admin123`（ADMIN）、`auditor / 123456`（AUDITOR）。
+
+## 1. 准备基线（R27001：SAMPLE 样机 ¥100,000，公司承担）
+
+1. 若系统中尚无 R27001 有效预算版本：以 `finance / 123456` 登录 → 预算录入 → R27001 录入 SAMPLE（样机）公司承担 ¥100,000 → 提交会审；
+2. 以 `finlead / 123456` 登录 → 预算会审 → 批准，使 R27001 具备有效版本；
+3. 以 `applicant / 123456` 登录 → 费用申请 → 新建申请，选择 R27001 + SAMPLE，页面顶部余额组件应显示 预算额 ¥100,000 / 已占用+已发生 ¥0 / 可用余额 ¥100,000。若此前已有占用/已发生数据，可先作废或另行准备干净科目。
+
+## 2. 提交占用 ¥30,000 与支付核销 ¥20,000（BR-02-4、AC-02-4）
+
+1. `applicant` 新建 R27001 + SAMPLE 申请，金额 `30000`（部门默认带出所选科目归口部门，可修改），保存草稿 → 在列表/详情点击提交（或保存后直接提交）；提交后余额显示占用 ¥30,000、可用 ¥70,000；
+2. `finlead` 登录 → 费用审批 → 打开该申请 → 点击「批准」（可选填写审批意见）；批准后状态为 `审批通过占用`，余额仍为 占用 ¥30,000、可用 ¥70,000；
+3. `applicant` 再提交一笔 R27001 + SAMPLE 申请，金额 `20000` → `finlead` 批准 → 在审批详情点击「支付核销」（可选填写核销意见）；核销后状态为 `已支付核销`，占用仍为 ¥30,000、已发生 ¥20,000、可用 ¥50,000。
+
+## 3. 实时余额三要素与切换刷新（AC-02-1、AC-02-2、AC-02-3）
+
+1. `applicant` 登录 → 费用申请 → 新建申请，选择 R27001 + SAMPLE：顶部余额组件显示 **预算额 ¥100,000 / 已占用+已发生 ¥50,000 / 可用余额 ¥50,000**；
+2. 切换项目或科目，观察余额组件即时刷新、不残留上一选择的数据（加载中有状态提示，失败可重试）；切回 R27001 + SAMPLE 恢复上述数值；
+3. `finlead` 打开同项目同科目的申请审批页，顶部余额组件三要素与提交页同一口径显示一致；
+4. 点击余额卡片打开余额下钻 Drawer：占用明细含 ¥30,000（审批通过占用），核销明细含 ¥20,000（已支付核销），合计与三要素一致。
+
+## 4. 余额不足软提示与两条补救路径（AC-03-1、AC-03-2、AC-03-3）
+
+1. `applicant` 在提交页选择 R27001 + SAMPLE，输入申请金额 `60000`，点击「提交」；
+2. 弹出「科目余额不足」Dialog，显示科目 样机（SAMPLE）、可用余额 ¥50,000、本次申请额 ¥60,000、缺口 **¥10,000**（红色）；
+3. 两条补救按钮可见可点：
+   - 点击「科目调剂」→ 跳转 `/budgets/adjustments?tab=科目调剂&projectId=R27001&toSubjectCode=SAMPLE`，页面停留在「科目调剂」页签，项目为 R27001，转入科目预填 SAMPLE（当前不足科目）；
+   - 点击「预算变更」→ 跳转 `/budgets/adjustments?tab=预算变更&projectId=R27001&subjectCode=SAMPLE`，页面停留在「预算变更」页签，项目为 R27001，科目预填 SAMPLE；
+   - 两条路径均不自动预填金额与原因，可返回原申请页重新提交；
+4. 回到 Dialog 点击「暂不处理，继续提交」→ 提交成功，状态为 `提交待审`，列表、详情、审批页显示橙色标签 **「余额不足-待补救」**，接口返回 `insufficientFlag=true`；
+5. 提交后该申请立即占用 ¥60,000，可用余额变为 −¥10,000；详情页顶部余额组件负数红色并显示 **「已超支 ¥10,000」**，黄色 Alert 显示可用余额（不含本申请）¥50,000、申请额 ¥60,000、缺口 ¥10,000 与两条补救链接。
+
+## 5. 审批页提示与两入口（AC-03-4）
+
+1. `finlead / 123456` 登录 → 费用审批 → 打开该 ¥60,000 申请（状态 `提交待审`）；
+2. 顶部余额组件与黄色 Alert 均显示余额不足提示：科目、可用余额（不含本申请）¥50,000、申请额 ¥60,000、缺口 ¥10,000，以及「科目调剂」「预算变更」两个可点击入口（跳转与预填同上）；
+3. 审批人可点击「批准」（可选意见）进入 `审批通过占用`；或点击「驳回」，驳回原因必填（留空会被拦截并提示「驳回原因不能为空」）；
+4. `auditor / 123456` 登录可进入费用审批查看详情，页面只读、无批准/驳回/支付核销按钮。
+
+## 6. 释放占用与并发提交验证（AC-02-4、AC-02-5）
+
+1. `finlead` 在该 ¥60,000 申请的审批详情点击「驳回」并填写原因（如「预算不足暂缓」）；驳回后状态 `已驳回`，占用释放，余额回到 预算额 ¥100,000 / 已占用+已发生 ¥50,000 / 可用余额 ¥50,000；
+2. 并发验证（余额仅够一笔）：在两个浏览器会话（或两个无痕窗口）分别以 `applicant` 登录，都先打开新建申请页选择 R27001 + SAMPLE、金额填 `40000`，然后几乎同时点击提交（各次提交前表单显示可用 ¥50,000、缺口为 0，不弹不足提示）；
+3. 提交后刷新费用申请列表与余额：两笔 ¥40,000 申请均成功入账（均为 `提交待审`），占用变为 ¥30,000 + ¥80,000 = ¥110,000，已发生 ¥20,000，可用余额 **−¥30,000**，无丢失更新；后落入的一笔带「余额不足-待补救」标签（具体哪一笔取决于提交先后，列表应有且仅有一笔被标记不足，另一笔足额提交）；
+4. 可点击余额下钻核对两笔 ¥40,000 占用明细与合计；随后可将这两笔作废（`applicant`）或驳回（`finlead`）释放占用。
+
+## 7. 切换硬拦截开关（AC-03-5、BR-03-5）
+
+1. 默认 `balance.hard_block_enabled=false`（软提示模式）；可先确认：`GET /api/configs/balance-hard-block` 返回 `enabled=false`；
+2. 以 `admin / admin123` 登录 → 费用申请 → 新建申请页顶部（仅在 ADMIN 可见）打开「硬拦截」开关，或调用 `PUT /api/configs/balance-hard-block` body `{"enabled":true}`；
+3. `applicant` 在 R27001 + SAMPLE 输入金额 `60000`（若此时可用余额为 ¥50,000，则缺口 ¥10,000）并点击提交：不足 Dialog 中 **不再显示「暂不处理，继续提交」**，仅保留「科目调剂」「预算变更」「取消」；若直接调用 `POST /api/expense-requests/{id}/submit` 返回 HTTP 409 `BALANCE_INSUFFICIENT`（消息含缺口金额），申请保持 `草稿` 且不写提交审计；
+4. `admin` 关闭开关（页面开关或 `PUT /api/configs/balance-hard-block` body `{"enabled":false}`），申请可再次按软提示模式提交成功并标记「余额不足-待补救」。
+
+## 8. 审计日志与接口核对
+
+- 审计：查询 `audit_log` 可见 `EXPENSE_CREATE`、`EXPENSE_UPDATE`、`EXPENSE_SUBMIT`、`EXPENSE_APPROVE`、`EXPENSE_REJECT`、`EXPENSE_VOID`、`EXPENSE_PAY` 以及开关变更 `CONFIG_UPDATE`（entity_type=`APP_CONFIG`），含申请人、金额、缺口、状态等详情；
+- 余额接口：
+
+```bash
+TOKEN=$(curl -s -X POST http://localhost:8081/api/auth/login -H 'Content-Type: application/json' \
+  -d '{"username":"applicant","password":"123456"}' | sed -E 's/.*"token":"([^"]+)".*/\1/')
+curl -s "http://localhost:8081/api/balances?projectId=R27001&subjectCode=SAMPLE" -H "Authorization: Bearer $TOKEN"
+curl -s "http://localhost:8081/api/balances/drilldown?projectId=R27001&subjectCode=SAMPLE" -H "Authorization: Bearer $TOKEN"
+```
+
+- 口径核对：调整后预算 = 有效版本（已批准/已冻结）公司承担基线 + Σ已批准调整 delta；占用 = Σ（`提交待审` + `审批通过占用`）；已发生 = Σ（`已支付核销`）；可用 = 调整后预算 − 占用 − 已发生；客户承担仅展示。
