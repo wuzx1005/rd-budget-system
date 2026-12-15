@@ -1,13 +1,13 @@
 # 研发项目预算管理系统 · 系统设计
 
-> 文档性质：系统总设计（逐迭代累积）。本文件由各迭代设计步骤持续追加章节，当前包含「迭代 1」。
+> 文档性质：系统总设计（逐迭代累积）。本文件由各迭代设计步骤持续追加章节，当前包含「迭代 1 ~ 迭代 3」。
 
 | 项目 | 内容 |
 | --- | --- |
 | 系统名称 | 研发项目预算管理系统（IPD 全周期 · 科目余额管控） |
 | 仓库 | `rd-budget-system` |
 | 主分支 | `main` |
-| 当前迭代 | 迭代 2：预算调整留痕与审计（FR-04） |
+| 当前迭代 | 迭代 3：费用申请 + 实时余额 + 余额不足软提示与两条补救路径（FR-02 / FR-03） |
 | 金额规范 | 人民币元，`DECIMAL(14,2)`，页面两位小数 + 千分位 |
 | 时间规范 | 后端 `Asia/Shanghai`；接口日期 `yyyy-MM-dd`，时间 ISO-8601 |
 
@@ -22,11 +22,11 @@
 | 迭代 | 范围 |
 | --- | --- |
 | 迭代 1（已交付） | 工程骨架、Docker Compose、Flyway V1、登录/JWT/RBAC、项目主数据、科目字典、预算基线录入→会审→冻结（FR-01）、余额计算服务基础、配置与审计日志 |
-| 迭代 2（本轮） | 预算调整留痕与审计（FR-04）：三类调整、成对守恒、审批生效、审计检索、对账视图 |
-| 迭代 3 | 费用申请与占用/已发生余额联动 |
+| 迭代 2（已交付） | 预算调整留痕与审计（FR-04）：三类调整、成对守恒、审批生效、审计检索、对账视图 |
+| 迭代 3（本轮） | 费用申请（草稿→提交待审→审批通过占用→已支付核销）、余额组件三要素与下钻、余额不足软提示与两条补救路径（科目调剂 / 预算变更）、并发余额行锁（FR-02 / FR-03） |
 | 迭代 4 | 报表、结算、执行率监控 |
 
-本轮**不做**：费用申请、余额展示（费用申请页三要素组件）、报表、结算、任何外部系统对接。
+本轮**不做**：报表、结算、外部系统对接、移动端适配。
 
 ---
 
@@ -1754,3 +1754,1003 @@ mysql -h 127.0.0.1 -P 33061 -uroot -proot123 rd_budget \
 10. 审批人允许为 ADMIN 或 FIN_LEAD；系统不额外禁止发起人自审（角色分离已由 FINANCE→FIN_LEAD 保证），如需强制禁止可作为后续迭代增强。
 11. 调整记录 append-only 指业务字段与记录集合只增不改不删；状态迁移、`approver/approved_at/approval_remark` 由审批动作写入属于流程字段更新。
 12. 现有 `/api/balances` 在迭代 2 保持不变；迭代 3 费用申请将复用同一「调整后预算」公式接入占用/已发生。
+
+---
+
+## 14. 迭代 3：费用申请 + 实时余额 + 余额不足软提示与两条补救路径（FR-02 / FR-03）
+
+> 本章为迭代 3 增量设计，叠加在迭代 1、迭代 2 设计之上。技术栈、端口、金额规范、角色体系、种子账号与 UI/UE 基线（第 12 章，重点 12.4 / 12.5 / 12.6）全部沿用，不重新设计。
+
+### 14.1 目标与范围
+
+**目标**：实现费用申请的提交 / 审批 / 核销闭环，在费用申请提交页与审批页实时展示科目余额三要素（预算额 / 已占用+已发生 / 可用余额），余额不足时给出软提示并按基线提供两条补救路径（跳转迭代 2 已实现的科目调剂 / 预算变更表单并预填项目与科目），覆盖 FR-02、FR-03 全部 AC。
+
+**做**：
+
+1. 费用申请状态闭环：`草稿 → 提交待审 → 审批通过占用 → 已支付核销`；`提交待审 → 已驳回`；`草稿 / 提交待审 / 审批通过占用 → 已作废`；驳回 / 作废即时释放占用；
+2. 余额口径统一接入：调整后预算（有效版本公司承担基线 + Σ 已批准调整 delta）、占用额（Σ `提交待审` + `审批通过占用` 的 amount）、已发生额（Σ `已支付核销` 的 amount）、可用余额 = 调整后预算 − 占用额 − 已发生额；
+3. 余额组件（沿用 12.4）：提交页（项目+科目选择区正下方置顶）与审批页（页面顶部）展示三要素，实时刷新（无缓存）、负数红色并标「已超支 ¥X」、可点击下钻占用明细 / 核销明细；
+4. 余额不足软提示（沿用 12.5）：缺口 = `max(0, 本次申请额 − 可用余额)`；Dialog 给出「科目调剂」「预算变更」「暂不处理，继续提交」；两按钮跳转迭代 2 表单并预填项目 / 科目；审批页顶部同步黄色 Alert（缺口 + 两个路径链接）；
+5. 不足申请标记 `insufficient_flag=1`（页面橙色标签「余额不足-待补救」）；默认软提示不阻断；`balance.hard_block_enabled` 开关可切换，开启后不足即拒绝提交（409）；
+6. 并发控制：`balance_lock(project_id, subject_code)` 行锁（`SELECT ... FOR UPDATE`），同项目同科目提交串行化，重读余额后再判定，无重复占用 / 丢失更新；
+7. 关键动作写 `audit_log`（创建、更新草稿、提交、批准、驳回、作废、支付核销、硬拦截开关变更）；
+8. 一致性收口：`/api/balances`、项目余额表、对账视图 / CSV、首页可用余额合计统一复用同一余额口径（接口路径与页面结构不变）。
+
+**不做**：报表、结算、外部系统对接、真实支付通道、移动端适配、费用申请种子数据、费用申请编辑历史版本。
+
+**核心口径（全局统一，全迭代一致）**：
+
+> **调整后预算** = 有效版本基线（`bear_party='公司承担'`） + Σ `status='已批准'` 的 `budget_adjustment.delta`
+>
+> **占用额** = Σ `expense_request.amount`，其中 `status IN ('提交待审', '审批通过占用')`
+>
+> **已发生额** = Σ `expense_request.amount`，其中 `status = '已支付核销'`
+>
+> **可用余额** = 调整后预算 − 占用额 − 已发生额
+>
+> - 客户承担预算只展示（`customerBaseline`），不进入任何余额管控与缺口计算；
+> - 所有金额 `DECIMAL(14,2)`，服务端 `BigDecimal` 两位小数 `HALF_UP`；接口金额为 number；
+> - 余额实时查询数据库聚合，不设缓存、无 >5 分钟滞后；
+> - 提交待审即占用（BR-02-4）；驳回 / 作废后不再属于占用状态，占用自然释放；支付核销后由占用转为已发生（可用余额不变）。
+
+### 14.2 系统架构与代码落点
+
+#### 14.2.1 架构变化
+
+不新增运行时组件：仍为 `nginx(frontend) → Spring Boot 3(backend) → MySQL 8` 三容器。迭代 3 新增一个 Flyway 迁移 `V5__expense_request.sql`、费用申请领域服务与页面；`docker-compose.yml`、端口（8080 / 8081 / 33061）、镜像构建方式不变。
+
+- 费用申请的「提交 / 驳回 / 作废 / 支付核销 / 批准」与余额判定、`audit_log` 写入在同一数据库事务内完成；
+- 余额由 `expense_request` 按状态实时聚合 + `budget_adjustment` 已批准 delta 汇总计算，不设冗余余额表，避免双写不一致；
+- 提交事务通过 `balance_lock` 行锁将同项目同科目的余额判定与状态落库串行化；
+- `BalanceService` 成为余额唯一计算入口：`ReconciliationService`、`DashboardService`、费用申请服务统一复用其口径（或复用同一汇总仓储方法），避免口径分叉。
+
+#### 14.2.2 后端模块增量
+
+| 包 | 新增 / 变更文件 | 职责 |
+| --- | --- | --- |
+| `entity` | `ExpenseRequest`（新增） | `expense_request` 实体 |
+| `entity` | `BalanceLock`（新增） | `balance_lock` 复合主键实体（或由仓储原生 SQL 使用，二选一但保持单一实现） |
+| `repository` | `ExpenseRequestRepository`（新增） | 列表分页筛选、占用 / 已发生汇总（按项目+科目、按科目、全项目）、下钻明细查询 |
+| `repository` | `BalanceLockRepository`（新增） | `ensureRow`（`INSERT IGNORE`，独立事务）+ `lockRow`（`SELECT ... FOR UPDATE`，原生 SQL） |
+| `dto` | `ExpenseDtos`（新增） | 创建 / 更新草稿、动作备注、费用申请 DTO、详情 DTO（含余额 / 缺口） |
+| `dto` | `BalanceDtos`（升级） | 单科目 / 项目余额字段扩展（调整后预算、已发生、已用、超支） |
+| `dto` | `ConfigDtos`（新增） | 硬拦截开关响应 |
+| `service` | `ExpenseRequestService`（新增） | 草稿、提交、批准、驳回、作废、支付核销状态机；余额不足判定与硬拦截；行锁编排；审计 |
+| `service` | `BalanceService`（升级） | 调整后预算 + 占用 + 已发生 + 可用余额 + 超支；下钻数据组装；项目余额批量汇总 |
+| `service` | `ReconciliationService`（轻量升级） | 对账六列中的占用 / 已发生 / 余额接入费用申请实时聚合（口径与 `BalanceService` 一致） |
+| `service` | `DashboardService`（轻量升级） | 首页「可用余额合计」按统一余额口径汇总，其余指标不变 |
+| `service` | `AppConfigService`（升级） | 新增 `hardBlockEnabled()`（缺失 / 非法回退 `false`）与 `setHardBlockEnabled(boolean)` |
+| `service` | `AuditService`（复用） | 费用申请 / 配置变更审计写入，沿用 `audit_log` |
+| `controller` | `ExpenseRequestController`（新增） | 费用申请 API（#32–#40） |
+| `controller` | `BalanceController`（升级） | 既有 #17 / #18 返回新字段；新增下钻接口 #31 |
+| `controller` | `ConfigController`（新增） | 硬拦截开关读取与切换（#41 / #42） |
+| `common` | `DomainConstants`（增量） | 费用申请状态常量、占用状态集合、已发生状态集合、`余额不足-待补救` 标签常量 |
+
+> `BalanceService` 在迭代 2 未改动，本轮升级为全局唯一余额口径入口；`ReconciliationService` 仍保留 `adjustedBudget(projectId, subjectCode)` 供迭代 2 表单基线使用，其调整后预算公式与迭代 3 余额口径一致。`AuditService` 直接复用。
+
+#### 14.2.3 前端模块增量
+
+| 目录 | 新增 / 变更文件 | 说明 |
+| --- | --- | --- |
+| `api` | `expenses.js`（新增） | 费用申请 CRUD / 提交 / 审批 / 驳回 / 作废 / 支付核销接口封装 |
+| `api` | `balances.js`（新增） | 单科目余额、余额下钻接口封装 |
+| `api` | `configs.js`（新增） | 硬拦截开关读取 / 切换 |
+| `components` | `BalancePanel.vue`（新增） | 余额三要素组件（沿用 12.4，可复用） |
+| `components` | `BalanceDrilldownDrawer.vue`（新增） | 余额下钻 Drawer（占用明细 / 核销明细） |
+| `components` | `InsufficientBalanceDialog.vue`（新增） | 余额不足 Dialog（沿用 12.5 文案与按钮顺序） |
+| `views` | `ExpenseRequestView.vue`（新增） | 费用申请列表（我的申请 / 新建 / 详情 / 编辑入口） |
+| `views` | `ExpenseFormView.vue`（新增） | 费用申请提交页（顶部余额组件 + 表单 + 余额不足 Dialog） |
+| `views` | `ExpenseDetailView.vue`（新增） | 申请详情（状态、时间线、余额组件、按状态操作） |
+| `views` | `ExpenseApprovalView.vue`（新增） | 审批列表（默认提交待审筛选） |
+| `views` | `ExpenseApprovalDetailView.vue`（新增） | 审批页（顶部余额组件 + 缺口黄色 Alert + 批准 / 驳回 / 支付核销） |
+| `views` | `BudgetAdjustmentView.vue`（升级） | 读取路由 query 预填项目 / 科目 / Tab（补救路径落点） |
+| `constants` | `roles.js`（增量） | 新增「费用申请」「费用审批」菜单；调整申请路由权限在 `router` 中扩展 |
+| `router` | `index.js`（增量） | 新增费用申请 / 审批路由；`/budgets/adjustments` 的 `meta.roles` 扩展 APPLICANT、FIN_LEAD |
+| `layouts` | `MainLayout.vue`（增量） | `activeMenu` 增加 `/expenses` 系列路径高亮映射 |
+| `utils` | `format.js`（增量） | `EXPENSE_STATUS_TYPES`（草稿灰、提交待审蓝、审批通过占用绿/蓝、已支付核销绿、已驳回/已作废红）与「余额不足-待补救」橙色标签样式 |
+
+#### 14.2.4 目录结构增量
+
+```
+backend/src/main/
+├── java/com/rdbudget/
+│   ├── entity/ExpenseRequest.java
+│   ├── entity/BalanceLock.java
+│   ├── repository/ExpenseRequestRepository.java
+│   ├── repository/BalanceLockRepository.java
+│   ├── dto/ExpenseDtos.java
+│   ├── dto/ConfigDtos.java
+│   ├── dto/BalanceDtos.java                （升级）
+│   ├── service/ExpenseRequestService.java
+│   ├── service/BalanceService.java         （升级）
+│   ├── service/ReconciliationService.java  （轻量升级）
+│   ├── service/DashboardService.java       （轻量升级）
+│   ├── service/AppConfigService.java       （升级）
+│   ├── controller/ExpenseRequestController.java
+│   ├── controller/BalanceController.java   （升级）
+│   └── controller/ConfigController.java
+└── resources/db/migration/
+    └── V5__expense_request.sql
+
+frontend/src/
+├── api/expenses.js
+├── api/balances.js
+├── api/configs.js
+├── components/
+│   ├── BalancePanel.vue
+│   ├── BalanceDrilldownDrawer.vue
+│   └── InsufficientBalanceDialog.vue
+└── views/
+    ├── ExpenseRequestView.vue
+    ├── ExpenseFormView.vue
+    ├── ExpenseDetailView.vue
+    ├── ExpenseApprovalView.vue
+    └── ExpenseApprovalDetailView.vue
+```
+
+> 迁移版本说明：V1（初始建表）、V2（里程碑日期与枚举首轮修正）、V3（项目等级 / 客户等级枚举修正）、V4（预算调整）均已执行且不得修改；迭代 3 唯一新增迁移为 `V5__expense_request.sql`。
+
+### 14.3 数据模型（Flyway V5）
+
+#### 14.3.1 `expense_request` 表
+
+| 字段 | 类型 | 约束 | 说明 |
+| --- | --- | --- | --- |
+| request_id | BIGINT | PK, AUTO_INCREMENT | 费用申请主键（页面「单号」展示该 ID） |
+| project_id | VARCHAR(20) | NOT NULL, FK→project | 项目编号 |
+| subject_code | VARCHAR(30) | NOT NULL, FK→subject | 科目编码 |
+| amount | DECIMAL(14,2) | NOT NULL | 申请金额，> 0，最多两位小数 |
+| applicant | VARCHAR(50) | NOT NULL | 申请人 username，系统按当前登录用户写入 |
+| dept | VARCHAR(50) | NOT NULL | 申请部门（前端必填，默认预填科目归口部门） |
+| status | VARCHAR(20) | NOT NULL | `草稿` / `提交待审` / `审批通过占用` / `已支付核销` / `已驳回` / `已作废` |
+| insufficient_flag | TINYINT(1) | NOT NULL DEFAULT 0 | 余额不足标记：1 = 余额不足-待补救（提交时判定写入） |
+| remark | VARCHAR(500) | NULL | 申请备注 / 用途（用户填写） |
+| created_at | DATETIME | NOT NULL DEFAULT CURRENT_TIMESTAMP | 创建时间 |
+| approved_at | DATETIME | NULL | 审批时间（批准或驳回时写入） |
+| paid_at | DATETIME | NULL | 支付核销时间（支付核销动作写入） |
+| approver | VARCHAR(50) | NULL | **设计补充字段**：批准 / 驳回操作人 username |
+| paid_by | VARCHAR(50) | NULL | **设计补充字段**：支付核销操作人 username |
+| approval_remark | VARCHAR(500) | NULL | **设计补充字段**：流程意见（批准 / 驳回 / 支付核销 / 作废动作写入；驳回必填） |
+
+> `approver`、`paid_by`、`approval_remark` 为设计补充字段：工单表结构未列审批人 / 驳回原因 / 核销操作人列，而审批页与详情页需要回显操作人与驳回原因；这些字段仅由流程动作写入，不提供用户直接编辑接口。`remark` 保持申请备注语义，不与审批意见混用。
+
+约束与索引：
+
+```sql
+PRIMARY KEY (request_id)
+KEY idx_expense_project_subject_status (project_id, subject_code, status)
+KEY idx_expense_created (created_at)
+CONSTRAINT fk_expense_project FOREIGN KEY (project_id) REFERENCES project (project_id)
+CONSTRAINT fk_expense_subject FOREIGN KEY (subject_code) REFERENCES subject (subject_code)
+```
+
+> 索引 `(project_id, subject_code, status)` 支撑余额占用 / 已发生汇总与下钻查询；`(created_at)` 支撑列表时间排序。
+
+#### 14.3.2 `balance_lock` 表
+
+| 字段 | 类型 | 约束 | 说明 |
+| --- | --- | --- | --- |
+| project_id | VARCHAR(20) | NOT NULL | 项目编号 |
+| subject_code | VARCHAR(30) | NOT NULL | 科目编码 |
+
+```sql
+PRIMARY KEY (project_id, subject_code)
+```
+
+- 每行代表一个「项目 + 科目」余额并发锁；含项目 / 科目外键（`fk_balance_lock_project` → `project.project_id`、`fk_balance_lock_subject` → `subject.subject_code`）；
+- 不存余额值，仅用于事务内 `SELECT ... FOR UPDATE` 串行化同科目余额变更；
+- 锁行按需创建：提交事务开始前通过独立事务 `INSERT IGNORE INTO balance_lock (project_id, subject_code) VALUES (?, ?)` 保证行存在并提交，再在业务事务中执行 `SELECT project_id, subject_code FROM balance_lock WHERE project_id = ? AND subject_code = ? FOR UPDATE`；这样避免并发首次插入时的共享锁升级死锁，也不预置任何数据行。
+
+#### 14.3.3 迁移脚本内容
+
+`V5__expense_request.sql`：
+
+```sql
+CREATE TABLE expense_request (
+    request_id        BIGINT        NOT NULL AUTO_INCREMENT,
+    project_id        VARCHAR(20)   NOT NULL,
+    subject_code      VARCHAR(30)   NOT NULL,
+    amount            DECIMAL(14,2) NOT NULL,
+    applicant         VARCHAR(50)   NOT NULL,
+    dept              VARCHAR(50)   NOT NULL,
+    status            VARCHAR(20)   NOT NULL,
+    insufficient_flag TINYINT(1)    NOT NULL DEFAULT 0,
+    remark            VARCHAR(500)  NULL,
+    created_at        DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    approved_at       DATETIME      NULL,
+    paid_at           DATETIME      NULL,
+    approver          VARCHAR(50)   NULL,
+    paid_by           VARCHAR(50)   NULL,
+    approval_remark   VARCHAR(500)  NULL,
+    PRIMARY KEY (request_id),
+    KEY idx_expense_project_subject_status (project_id, subject_code, status),
+    KEY idx_expense_created (created_at),
+    CONSTRAINT fk_expense_project FOREIGN KEY (project_id) REFERENCES project (project_id),
+    CONSTRAINT fk_expense_subject FOREIGN KEY (subject_code) REFERENCES subject (subject_code)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT = '费用申请（草稿→提交待审→审批通过占用→已支付核销）';
+
+CREATE TABLE balance_lock (
+    project_id   VARCHAR(20) NOT NULL,
+    subject_code VARCHAR(30) NOT NULL,
+    PRIMARY KEY (project_id, subject_code),
+    CONSTRAINT fk_balance_lock_project FOREIGN KEY (project_id) REFERENCES project (project_id),
+    CONSTRAINT fk_balance_lock_subject FOREIGN KEY (subject_code) REFERENCES subject (subject_code)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT = '余额并发锁（提交事务 SELECT ... FOR UPDATE）';
+
+INSERT IGNORE INTO app_config (config_key, config_value, description)
+VALUES ('balance.hard_block_enabled', 'false', '余额不足硬拦截开关（迭代3生效）');
+```
+
+1. V1 已种入 `balance.hard_block_enabled='false'`，`INSERT IGNORE` 只保证旧库 / 新库一致，不覆盖线上已调整的开关值；
+2. 不新增任何费用申请种子记录与 `balance_lock` 记录（演示数据由页面流程产生）。
+
+#### 14.3.4 状态机与余额口径
+
+**费用申请状态（6 个，存储中文）**：`草稿`、`提交待审`、`审批通过占用`、`已支付核销`、`已驳回`、`已作废`。
+
+```
+                 提交申请（校验余额；锁 balance_lock）
+   草稿 ───────────────────────────────────────────► 提交待审
+     │  保存/更新草稿                                    │
+     │                                                  ├──── 批准 ────► 审批通过占用 ──── 支付核销 ────► 已支付核销（终态）
+     │                                                  │                    │
+     ├──── 作废 ────► 已作废（终态）                      └──── 驳回 ────► 已驳回（终态）
+     │                ▲                                       ▲
+     │                │ 作废（提交待审 / 审批通过占用）          │ 作废（提交待审）
+```
+
+| 当前状态 | 动作 | 目标状态 | 允许角色 | 占用 / 已发生变化 |
+| --- | --- | --- | --- | --- |
+| （新建） | 创建草稿 | 草稿 | ADMIN, APPLICANT | 无 |
+| 草稿 | 更新草稿（PUT） | 草稿 | ADMIN, APPLICANT（本人） | 无 |
+| 草稿 | 提交申请 | 提交待审 | ADMIN, APPLICANT（本人） | 占用 +amount；`insufficient_flag` 写入 |
+| 提交待审 | 批准 | 审批通过占用 | ADMIN, FIN_LEAD | 不变（仍在占用） |
+| 提交待审 | 驳回 | 已驳回（终态） | ADMIN, FIN_LEAD | 占用 −amount（释放） |
+| 草稿 / 提交待审 / 审批通过占用 | 作废 | 已作废（终态） | ADMIN, APPLICANT（本人） | 原为提交待审 / 审批通过占用则占用 −amount（释放） |
+| 审批通过占用 | 支付核销 | 已支付核销（终态） | ADMIN, FIN_LEAD | 占用 −amount，已发生 +amount（可用余额不变） |
+
+- 已驳回、已作废、已支付核销为终态，不可再流转；被驳回后需重新发起新申请；
+- 非草稿状态不提供编辑接口（PUT 仅接受草稿，否则 409 `INVALID_STATUS_TRANSITION`）；
+- 占用 / 已发生由状态聚合即时计算，不存余额快照；驳回 / 作废后的占用释放通过状态迁移自然生效。
+
+**余额口径**：
+
+| 指标 | 公式 |
+| --- | --- |
+| 调整后预算（预算额） | 有效版本（最大 version 且状态为已批准 / 已冻结）`bear_party='公司承担'` 基线合计 + Σ `budget_adjustment`（同项目+科目，`status='已批准'`）`delta` |
+| 客户承担预算（仅展示） | 有效版本基线 `bear_party='客户承担'` 合计，不参与任何余额、缺口、硬拦截计算 |
+| 占用额 | Σ `expense_request.amount`（同项目+科目，`status IN ('提交待审','审批通过占用')`） |
+| 已发生额 | Σ `expense_request.amount`（同项目+科目，`status='已支付核销'`） |
+| 已占用+已发生（组件中间卡片） | `used = occupied + incurred` |
+| 可用余额 | `available = adjustedBudget − occupied − incurred` |
+| 已超支金额 | `overSpent = max(0, −available)`；`overSpentFlag = available < 0` |
+| 本次申请缺口（提交前） | `gap = max(0, amount − available)` |
+| 已有申请缺口（详情 / 审批） | `availableExcludingSelf = available + (status ∈ {提交待审, 审批通过占用} ? amount : 0)`；`gap = max(0, amount − availableExcludingSelf)` |
+
+> 已有申请在 `提交待审` / `审批通过占用` 状态下其金额已计入占用，故审批页用 `availableExcludingSelf` 计算「本申请造成的缺口」，避免把本申请自身的占用重复计为缺口。例如：预算额 100,000、占用 30,000、已发生 20,000，提交 60,000 前后：提交前可用 50,000、缺口 10,000；提交后当前可用 −10,000（红色「已超支 ¥10,000.00」），审批页 Alert 展示「可用余额（不含本申请）¥50,000.00、本次申请额 ¥60,000.00、缺口 ¥10,000.00」。
+
+### 14.4 业务规则与校验
+
+| 规则 | 实现要点 | 错误码 / 提示 |
+| --- | --- | --- |
+| BR-02-1 余额展示位置 | 费用申请提交页在「项目+科目」选择区正下方置顶；审批页在页面顶部；选项目 / 科目后即时刷新；审批页余额三要素与提交页同一接口、同一时刻一致 | — |
+| BR-02-2 按项目+科目汇总可下钻 | 余额以 `(project_id, subject_code)` 聚合；点击三要素卡片打开 Drawer，展示占用明细（提交待审+审批通过占用）与核销明细（已支付核销），字段：单号 / 金额 / 状态 / 时间 | — |
+| BR-02-3 负余额红色标识 | 可用余额 < 0：数字 `#F56C6C`，右侧标签「已超支 ¥X」（X 为两位小数千分位）；接口给 `overSpent / overSpentFlag` | — |
+| BR-02-4 占用 / 释放 / 核销 | 提交 → 占用 +amount；驳回 / 作废 → 占用释放；支付核销 → 占用转已发生；均由状态聚合自动体现，不手工改余额 | — |
+| BR-02-5 实时计算与并发 | 无缓存实时查询；提交 / 驳回 / 作废 / 支付核销 / 批准在事务内对 `balance_lock` 行 `SELECT ... FOR UPDATE`，锁内重读申请并重算余额 | 并发未丢失更新 |
+| BR-03-1 默认软提示不阻断 | 默认 `balance.hard_block_enabled=false`：缺口 > 0 时提交页弹 Dialog，审批页顶部显示黄色 Alert；点击「暂不处理，继续提交」仍可提交成功 | — |
+| BR-03-2 提示四要素 | Dialog 与审批页 Alert 均包含：科目名（编码）、可用余额、本次申请额、缺口金额（红色） | — |
+| BR-03-3 两条补救路径 | 按钮「科目调剂」→ `/budgets/adjustments?tab=科目调剂&projectId=..&toSubjectCode=..`；「预算变更」→ `/budgets/adjustments?tab=预算变更&projectId=..&subjectCode=..`；表单预填项目 / Tab / 科目 | 路由与接口权限扩展见 14.7.5 |
+| BR-03-4 不足申请标记 | 提交时 `gap > 0` 且软模式：`insufficient_flag=1`，状态 `提交待审`，列表 / 详情 / 审批页显示橙色标签「余额不足-待补救」 | 接口字段 `insufficientFlag` + `insufficientLabel` |
+| BR-03-5 硬拦截开关 | `balance.hard_block_enabled=true` 时：提交页 Dialog 隐藏「暂不处理，继续提交」（保留两条路径与取消）；后端提交锁内校验不足直接拒绝，申请保持草稿；默认关闭 | 409 `BALANCE_INSUFFICIENT`「科目余额不足，缺口 ¥X（硬拦截已开启）」 |
+| 状态迁移合法 | 仅允许 14.3.4 表中的迁移；重复提交、非草稿编辑、非待审批批准 / 驳回、非审批通过占用核销、已终态作废均拒绝 | 409 `INVALID_STATUS_TRANSITION` |
+| 金额合法 | `amount` 必填、> 0、最多两位小数且整数位 ≤ 12；`DECIMAL(14,2)` | 400 `EXPENSE_AMOUNT_INVALID`「申请金额必须大于 0 且最多两位小数」 |
+| 字段完整 | `projectId / subjectCode / dept` 非空；`remark` ≤ 500；`dept` ≤ 50；动作 `remark` ≤ 500，驳回时必填非空 | 400 `VALIDATION_ERROR` / 400 `EXPENSE_REMARK_REQUIRED`「驳回必须填写原因」 |
+| 项目 / 科目存在 | 项目存在；科目存在且启用 | 404 `PROJECT_NOT_FOUND` / 404 `SUBJECT_NOT_FOUND` |
+| 申请存在与归属 | `requestId` 不存在 → 404；APPLICANT 只能访问 / 操作本人申请，越权 → 403 | 404 `EXPENSE_NOT_FOUND`；403 `FORBIDDEN` |
+| 角色权限 | 创建 / 提交 / 作废：ADMIN、APPLICANT；批准 / 驳回 / 核销：ADMIN、FIN_LEAD；查看：见 14.7.2 | 403 `FORBIDDEN` |
+| 无有效预算版本 | 调整后预算按 0 计算（不报 409）；提交时视为余额不足（软模式标记 / 硬拦截拒绝） | — |
+| 重复请求保护 | 同申请并发提交 / 审批：锁内重读申请状态，后到事务返回 409 `INVALID_STATUS_TRANSITION` | 409 `INVALID_STATUS_TRANSITION` |
+| 对账 / 首页口径一致 | 对账视图与 CSV 的占用 / 已发生 / 余额改为费用申请实时聚合（`提交待审`+`审批通过占用` / `已支付核销`）；首页 `availableBalanceTotal` 按统一可用余额汇总 | — |
+
+补充说明：
+
+- **缺口判定顺序**：先做字段校验与权限校验；提交事务内获取行锁并重读申请后，使用锁内最新数据计算 `available` 与 `gap`；软模式下即使 `gap > 0` 也提交成功并写入 `insufficient_flag=1`，硬拦截开启且 `gap > 0` 时抛 409 并回滚，申请仍为草稿且不写 `audit_log`；
+- **服务端为准**：前端在提交前用最新余额预判并弹 Dialog，避免无效提交体验；但最终判定以服务端锁内计算为准（并发提交时第二笔可能由前端判足、服务端判不足，按服务端结果执行：软模式标记 `insufficient_flag=1`，硬拦截模式 409）；
+- **硬拦截切换 API**：`GET /api/configs/balance-hard-block`（所有登录用户可读）与 `PUT /api/configs/balance-hard-block`（仅 ADMIN）；`app_config` 值 `'true'`（忽略大小写与首尾空格）视为开启，其余 / 缺失视为关闭；变更写 `audit_log`（`CONFIG_UPDATE`）；同时保留直接修改数据库配置的方式供演示使用；
+- **`insufficient_flag` 语义**：提交时点快照标记，后续不自动清除；驳回 / 作废 / 已支付核销后仍可在历史记录中看到该标记；审批页 Alert 在 `insufficientFlag=true` 或实时 `gap > 0` 时展示；
+- **审计一致**：费用申请所有状态动作与 `audit_log` 写入同一事务，detail 含 `requestId/projectId/subjectCode/amount/status/insufficientFlag/gap/available/remark`，不写令牌等敏感信息；
+- **审批人 / 核销人**：批准与驳回写 `approver/approved_at/approval_remark`；支付核销写 `paid_by/paid_at`（`approval_remark` 可写核销备注）；作废写 `approval_remark`（如提供）；`applicant` 始终取当前登录用户，不接受请求体传入。
+
+### 14.5 API 设计
+
+#### 14.5.1 通用约定
+
+沿用 5.1：Base URL `/api`、JWT 认证、分页 `{items,total,page,size}`、错误结构 `{code,message}`、金额 number 两位小数、时间 ISO-8601。所有接口均需登录；未授权角色 403。
+
+**对迭代 2 接口的权限增量（支撑 BR-03-3 补救路径）**：
+
+| # | 接口 | 迭代 2 角色 | 迭代 3 调整后 | 说明 |
+| --- | --- | --- | --- | --- |
+| 22 | POST `/api/budget-adjustments` | ADMIN, FINANCE | ADMIN, FINANCE, APPLICANT, FIN_LEAD | 补救路径从费用页跳转后可直接在表单保存 / 提交 |
+| 23 | POST `/api/budget-adjustments/{adjustId}/submit` | ADMIN, FINANCE | ADMIN, FINANCE, APPLICANT, FIN_LEAD | 同上 |
+| 26 | GET `/api/budget-adjustments` | ADMIN, FINANCE, FIN_LEAD, AUDITOR | + APPLICANT（服务端强制 `operator=当前用户`） | 「我的调整记录」对 APPLICANT 可用 |
+| 27 | GET `/api/budget-adjustments/{adjustId}` | ADMIN, FINANCE, FIN_LEAD, AUDITOR | + APPLICANT（仅本人发起记录） | 与 #26 一致 |
+| 28 | GET `/api/projects/{projectId}/adjustment-baseline` | ADMIN, FINANCE, FIN_LEAD | + APPLICANT | 表单加载科目基线 |
+
+> 调整审批（#24 / #25）仍为 ADMIN、FIN_LEAD；调整申请菜单（侧边栏）仍按迭代 2（ADMIN、FINANCE）显隐，但 `/budgets/adjustments` 路由守卫允许 APPLICANT、FIN_LEAD 直接进入（由补救按钮跳转）；其余迭代 2 接口与行为不变。
+
+#### 14.5.2 接口清单
+
+**既有接口升级（路径不变）**：
+
+| # | 方法 | 路径 | 说明 | 允许角色 |
+| --- | --- | --- | --- | --- |
+| 17 | GET | `/api/balances` | 单科目实时余额：三要素 + 调整后预算明细 + 超支（字段扩展，兼容 `baseline`） | 所有登录角色 |
+| 18 | GET | `/api/projects/{projectId}/balances` | 项目各科目余额列表（字段扩展） | 所有登录角色 |
+| 19 | GET | `/api/dashboard/summary` | 首页统计；`availableBalanceTotal` 改为统一可用余额口径，其余字段不变 | 所有登录角色 |
+
+**新增接口（#31 起）**：
+
+| # | 方法 | 路径 | 说明 | 允许角色 |
+| --- | --- | --- | --- | --- |
+| 31 | GET | `/api/balances/drilldown` | 余额下钻：占用明细（提交待审 + 审批通过占用）与核销明细（已支付核销） | 所有登录角色 |
+| 32 | GET | `/api/expense-requests` | 费用申请分页列表（筛选项目 / 科目 / 状态 / 申请人 / 时间段） | ADMIN, APPLICANT（仅本人）, FIN_LEAD, AUDITOR |
+| 33 | POST | `/api/expense-requests` | 创建费用申请（草稿） | ADMIN, APPLICANT |
+| 34 | GET | `/api/expense-requests/{requestId}` | 费用申请详情（含实时余额、缺口、硬拦截开关） | ADMIN, APPLICANT（仅本人）, FIN_LEAD, AUDITOR |
+| 35 | PUT | `/api/expense-requests/{requestId}` | 更新草稿（仅草稿状态） | ADMIN, APPLICANT（仅本人） |
+| 36 | POST | `/api/expense-requests/{requestId}/submit` | 提交申请（草稿→提交待审；占用；不足判定 / 硬拦截） | ADMIN, APPLICANT（仅本人） |
+| 37 | POST | `/api/expense-requests/{requestId}/approve` | 批准（提交待审→审批通过占用） | ADMIN, FIN_LEAD |
+| 38 | POST | `/api/expense-requests/{requestId}/reject` | 驳回（提交待审→已驳回；释放占用；原因必填） | ADMIN, FIN_LEAD |
+| 39 | POST | `/api/expense-requests/{requestId}/void` | 作废（草稿 / 提交待审 / 审批通过占用→已作废；释放占用） | ADMIN, APPLICANT（仅本人） |
+| 40 | POST | `/api/expense-requests/{requestId}/pay` | 支付核销（审批通过占用→已支付核销；占用转已发生） | ADMIN, FIN_LEAD |
+| 41 | GET | `/api/configs/balance-hard-block` | 读取硬拦截开关 | 所有登录角色 |
+| 42 | PUT | `/api/configs/balance-hard-block` | 切换硬拦截开关（`balance.hard_block_enabled`） | ADMIN |
+
+#### 14.5.3 接口详述
+
+##### 既有 #17 GET /api/balances（升级）
+
+查询参数：`projectId`（必填）、`subjectCode`（必填）。
+
+响应 200（示例：样机基线 ¥100,000、占用 ¥30,000、已发生 ¥20,000）：
+
+```json
+{
+  "projectId": "R27001",
+  "subjectCode": "SAMPLE",
+  "subjectName": "样机",
+  "version": 1,
+  "versionLabel": "V1.0",
+  "baseline": 100000.00,
+  "baselineCompany": 100000.00,
+  "adjustmentTotal": 0.00,
+  "adjustedBudget": 100000.00,
+  "customerBaseline": 0.00,
+  "occupied": 30000.00,
+  "incurred": 20000.00,
+  "used": 50000.00,
+  "available": 50000.00,
+  "overSpent": 0.00,
+  "overSpentFlag": false
+}
+```
+
+规则：
+
+- `baselineCompany` = 有效版本 `公司承担` 基线合计；`adjustmentTotal` = Σ 已批准调整 delta；`adjustedBudget = baselineCompany + adjustmentTotal`；`baseline` 为兼容保留字段，恒等于 `adjustedBudget`（即三要素中的「预算额」）；
+- `customerBaseline` 仅展示，不参与 `available` 计算；
+- `occupied` = `提交待审` + `审批通过占用` 金额合计；`incurred` = `已支付核销` 金额合计；`used = occupied + incurred`；
+- `available = adjustedBudget − occupied − incurred`；`overSpent = max(0, −available)`；`overSpentFlag = available < 0`（负余额时前端数字红色 + 右侧标签「已超支 ¥X」）；
+- 无有效版本时不报错：`version/versionLabel=null`，金额字段全为 `0.00`，`overSpentFlag=false`；
+- 每次请求实时聚合，无缓存；项目不存在 404 `PROJECT_NOT_FOUND`，科目不存在 404 `SUBJECT_NOT_FOUND`。
+
+##### 既有 #18 GET /api/projects/{projectId}/balances（升级）
+
+响应 200：`{ projectId, version, versionLabel, items[] }`；`items` 覆盖全部科目，字段与 #17 对齐：
+
+```json
+{
+  "subjectCode": "SAMPLE",
+  "subjectName": "样机",
+  "baseline": 100000.00,
+  "baselineCompany": 100000.00,
+  "adjustmentTotal": 0.00,
+  "adjustedBudget": 100000.00,
+  "customerBaseline": 0.00,
+  "occupied": 30000.00,
+  "incurred": 20000.00,
+  "used": 50000.00,
+  "available": 50000.00,
+  "overSpent": 0.00,
+  "overSpentFlag": false
+}
+```
+
+项目详情页既有「科目余额表」继续展示 `baseline / occupied / incurred / available`，其中 `baseline` 自本轮起为调整后预算口径，`occupied / incurred / available` 为费用申请实时数据。项目不存在 404 `PROJECT_NOT_FOUND`。
+
+##### 31. GET /api/balances/drilldown
+
+用途：点击余额组件任一卡片打开 Drawer，下钻占用明细与核销明细（BR-02-2）。
+
+查询参数：`projectId`（必填）、`subjectCode`（必填）。
+
+响应 200：
+
+```json
+{
+  "projectId": "R27001",
+  "subjectCode": "SAMPLE",
+  "subjectName": "样机",
+  "version": 1,
+  "versionLabel": "V1.0",
+  "adjustedBudget": 100000.00,
+  "occupied": 30000.00,
+  "incurred": 20000.00,
+  "used": 50000.00,
+  "available": 50000.00,
+  "overSpent": 0.00,
+  "overSpentFlag": false,
+  "occupiedItems": [
+    {
+      "requestId": 1, "amount": 30000.00, "status": "审批通过占用",
+      "applicant": "applicant", "dept": "研发部",
+      "createdAt": "2026-12-15T09:00:00", "approvedAt": "2026-12-15T09:10:00"
+    }
+  ],
+  "incurredItems": [
+    {
+      "requestId": 2, "amount": 20000.00, "status": "已支付核销",
+      "applicant": "applicant", "dept": "研发部",
+      "createdAt": "2026-12-15T09:20:00", "paidAt": "2026-12-15T09:30:00"
+    }
+  ],
+  "occupiedTotal": 30000.00,
+  "incurredTotal": 20000.00
+}
+```
+
+规则：
+
+- `occupiedItems`：同项目 + 科目、`status IN ('提交待审','审批通过占用')` 的申请，按 `created_at DESC, request_id DESC`；Drawer 展示「单号（requestId）/ 金额 / 状态 / 时间（createdAt）」；
+- `incurredItems`：同项目 + 科目、`status='已支付核销'` 的申请，按 `paid_at DESC, request_id DESC`；Drawer 展示「单号 / 金额 / 状态 / 时间（paidAt）」；
+- 无记录返回空数组；金额字段与 #17 一致；项目 / 科目不存在 404。
+
+##### 32. GET /api/expense-requests
+
+查询参数：
+
+| 参数 | 说明 |
+| --- | --- |
+| projectId | 项目编号（可选，精确匹配） |
+| subjectCode | 科目编码（可选） |
+| status | 状态（可选）：草稿 / 提交待审 / 审批通过占用 / 已支付核销 / 已驳回 / 已作废 |
+| applicant | 申请人 username（可选，精确匹配）；APPLICANT 角色调用时服务端强制为当前登录用户，忽略传入值 |
+| from / to | 创建时间范围（`yyyy-MM-dd`，闭区间，按 `created_at` 的日期部分） |
+| page / size | 分页，默认 1 / 10，最大 100 |
+
+排序：`created_at DESC, request_id DESC`。
+
+响应 200：`PageResult`，`items` 为 `ExpenseRequestDto`：
+
+```json
+{
+  "items": [
+    {
+      "requestId": 3,
+      "projectId": "R27001",
+      "projectName": "R27001 智能终端研发项目",
+      "subjectCode": "SAMPLE",
+      "subjectName": "样机",
+      "amount": 60000.00,
+      "applicant": "applicant",
+      "dept": "研发部",
+      "status": "提交待审",
+      "insufficientFlag": true,
+      "insufficientLabel": "余额不足-待补救",
+      "remark": "样机试制费用",
+      "createdAt": "2026-12-15T10:00:00",
+      "approvedAt": null,
+      "paidAt": null,
+      "approver": null,
+      "paidBy": null,
+      "approvalRemark": null
+    }
+  ],
+  "total": 1,
+  "page": 1,
+  "size": 10
+}
+```
+
+- `insufficientFlag`：布尔值（DB `insufficient_flag=1` → `true`）；`insufficientLabel`：`true` 时为 `"余额不足-待补救"`，否则 `null`；
+- 列表不返回余额（实时余额在详情 / 提交页 / 审批页获取），避免分页 N+1 查询；
+- 错误：400 `VALIDATION_ERROR`（日期 / 状态非法）。
+
+##### 33. POST /api/expense-requests
+
+请求：
+
+```json
+{
+  "projectId": "R27001",
+  "subjectCode": "SAMPLE",
+  "amount": 60000.00,
+  "dept": "研发部",
+  "remark": "样机试制费用"
+}
+```
+
+字段校验：
+
+| 字段 | 规则 |
+| --- | --- |
+| projectId | 必填，项目存在（404 `PROJECT_NOT_FOUND`） |
+| subjectCode | 必填，科目存在且启用（404 `SUBJECT_NOT_FOUND`） |
+| amount | 必填，> 0，最多 12 位整数 + 2 位小数（400 `EXPENSE_AMOUNT_INVALID`） |
+| dept | 必填，去空格后 1–50 字 |
+| remark | 可选，0–500 字 |
+
+行为：
+
+1. 校验角色（ADMIN / APPLICANT）与字段；
+2. `applicant = 当前登录用户`，`status = 草稿`，`insufficient_flag = 0`，`created_at = now()`；
+3. 保存记录并写 `audit_log`（`EXPENSE_CREATE`，entity_type=`EXPENSE_REQUEST`，entity_id=requestId）；
+4. 草稿不占用余额，不影响任何余额接口。
+
+响应 201：`ExpenseRequestDto`（状态 `草稿`）。错误：400 `VALIDATION_ERROR` / `EXPENSE_AMOUNT_INVALID`；404 `PROJECT_NOT_FOUND` / `SUBJECT_NOT_FOUND`；403 `FORBIDDEN`。
+
+##### 34. GET /api/expense-requests/{requestId}
+
+响应 200：`ExpenseDetailDto` = `ExpenseRequestDto` 全部字段 + 实时余额与缺口字段：
+
+```json
+{
+  "requestId": 3,
+  "projectId": "R27001",
+  "projectName": "R27001 智能终端研发项目",
+  "subjectCode": "SAMPLE",
+  "subjectName": "样机",
+  "amount": 60000.00,
+  "applicant": "applicant",
+  "dept": "研发部",
+  "status": "提交待审",
+  "insufficientFlag": true,
+  "insufficientLabel": "余额不足-待补救",
+  "remark": "样机试制费用",
+  "createdAt": "2026-12-15T10:00:00",
+  "approvedAt": null,
+  "paidAt": null,
+  "approver": null,
+  "paidBy": null,
+  "approvalRemark": null,
+  "balance": {
+    "projectId": "R27001", "subjectCode": "SAMPLE", "subjectName": "样机",
+    "version": 1, "versionLabel": "V1.0",
+    "baseline": 100000.00, "baselineCompany": 100000.00, "adjustmentTotal": 0.00,
+    "adjustedBudget": 100000.00, "customerBaseline": 0.00,
+    "occupied": 90000.00, "incurred": 20000.00, "used": 110000.00,
+    "available": -10000.00, "overSpent": 10000.00, "overSpentFlag": true
+  },
+  "availableExcludingSelf": 50000.00,
+  "gap": 10000.00,
+  "hardBlockEnabled": false
+}
+```
+
+规则：
+
+- `balance` 为当前时刻实时余额（含本申请占用，若其处于提交待审 / 审批通过占用）；
+- `availableExcludingSelf = available + (status ∈ {提交待审, 审批通过占用} ? amount : 0)`；`gap = max(0, amount − availableExcludingSelf)`；
+- `hardBlockEnabled` 读取当前开关；权限：ADMIN、FIN_LEAD、AUDITOR 任意查看；APPLICANT 仅本人记录，否则 403 `FORBIDDEN`；不存在 404 `EXPENSE_NOT_FOUND`。
+
+##### 35. PUT /api/expense-requests/{requestId}
+
+请求体同 #33（全量更新 `projectId / subjectCode / amount / dept / remark`）。仅 `草稿` 状态允许更新（ADMIN 或 APPLICANT 本人）。更新后写 `audit_log`（`EXPENSE_UPDATE`）。响应 200：`ExpenseRequestDto`。
+
+错误：400 `VALIDATION_ERROR` / `EXPENSE_AMOUNT_INVALID`；403 `FORBIDDEN`；404 `PROJECT_NOT_FOUND` / `SUBJECT_NOT_FOUND` / `EXPENSE_NOT_FOUND`；409 `INVALID_STATUS_TRANSITION`（非草稿）。
+
+##### 36. POST /api/expense-requests/{requestId}/submit
+
+无请求体或空 JSON。核心流程（同一数据库事务，除独立事务的锁行保证外）：
+
+1. 读取申请获取项目 / 科目，校验角色与归属（ADMIN；APPLICANT 本人）；
+2. 独立事务确保锁行存在：`INSERT IGNORE INTO balance_lock (project_id, subject_code) VALUES (?, ?)` 并提交；
+3. 开启提交事务，执行 `SELECT project_id, subject_code FROM balance_lock WHERE project_id = ? AND subject_code = ? FOR UPDATE`（同项目同科目并发提交在此串行化）；
+4. 锁内重读申请（`SELECT ... FOR UPDATE` 或重查），校验状态必须为 `草稿`，否则 409 `INVALID_STATUS_TRANSITION`；
+5. 锁内实时计算余额（调整后预算 / 占用 / 已发生 / 可用，此时本申请仍为草稿不计入占用）；`gap = max(0, amount − available)`；
+6. 若 `gap > 0` 且 `hardBlockEnabled = true`：抛 409 `BALANCE_INSUFFICIENT`「科目余额不足，缺口 ¥X（硬拦截已开启）」，事务回滚，申请保持 `草稿`，`insufficient_flag` 不变，不写审计；
+7. 否则：`status = 提交待审`；`insufficient_flag = (gap > 0 ? 1 : 0)`；写 `audit_log`（`EXPENSE_SUBMIT`，detail 含 `gap / available / insufficientFlag`）；提交事务；
+8. 返回 `ExpenseDetailDto`（含提交后余额：本申请已计入占用）。
+
+响应 200（示例：提交前可用 ¥50,000、提交 ¥60,000 → 提交后占用 ¥90,000、可用 −¥10,000、缺口 ¥10,000、标记不足）：
+
+```json
+{
+  "requestId": 3,
+  "projectId": "R27001",
+  "projectName": "R27001 智能终端研发项目",
+  "subjectCode": "SAMPLE",
+  "subjectName": "样机",
+  "amount": 60000.00,
+  "applicant": "applicant",
+  "dept": "研发部",
+  "status": "提交待审",
+  "insufficientFlag": true,
+  "insufficientLabel": "余额不足-待补救",
+  "remark": "样机试制费用",
+  "createdAt": "2026-12-15T10:00:00",
+  "approvedAt": null,
+  "paidAt": null,
+  "approver": null,
+  "paidBy": null,
+  "approvalRemark": null,
+  "balance": {
+    "projectId": "R27001", "subjectCode": "SAMPLE", "subjectName": "样机",
+    "version": 1, "versionLabel": "V1.0",
+    "baseline": 100000.00, "baselineCompany": 100000.00, "adjustmentTotal": 0.00,
+    "adjustedBudget": 100000.00, "customerBaseline": 0.00,
+    "occupied": 90000.00, "incurred": 20000.00, "used": 110000.00,
+    "available": -10000.00, "overSpent": 10000.00, "overSpentFlag": true
+  },
+  "availableExcludingSelf": 50000.00,
+  "gap": 10000.00,
+  "hardBlockEnabled": false
+}
+```
+
+错误：403 `FORBIDDEN`；404 `EXPENSE_NOT_FOUND`；409 `INVALID_STATUS_TRANSITION`；409 `BALANCE_INSUFFICIENT`。
+
+> **并发说明（AC-02-5）**：两笔并发提交同项目同科目时，第二笔在 `SELECT ... FOR UPDATE` 处等待第一笔提交；第一笔提交后占用已更新，第二笔在锁内重读最新余额再判定：软模式仍提交成功但 `insufficient_flag=1`、可用余额转负并触发提示；硬拦截模式第二笔返回 409。两笔均正确落库且无丢失更新。
+
+##### 37. POST /api/expense-requests/{requestId}/approve
+
+请求：`{ "remark": "同意" }`（`remark` 可选，0–500 字）。
+
+行为：角色 ADMIN / FIN_LEAD；行锁流程同 #36（确保锁行 → `FOR UPDATE` → 锁内重读）；状态必须为 `提交待审`，否则 409；置 `status=审批通过占用`、`approver=当前用户`、`approved_at=now()`、`approval_remark=remark`（如提供）；占用口径不变（仍计入占用）；写 `audit_log`（`EXPENSE_APPROVE`）；返回 200 `ExpenseDetailDto`。
+
+错误：400 `VALIDATION_ERROR`；403 `FORBIDDEN`；404 `EXPENSE_NOT_FOUND`；409 `INVALID_STATUS_TRANSITION`。
+
+##### 38. POST /api/expense-requests/{requestId}/reject
+
+请求：`{ "remark": "超出预算且未完成调剂" }`（**必填**，去空格后 1–500 字；缺失 / 空白 → 400 `EXPENSE_REMARK_REQUIRED`）。
+
+行为：角色 ADMIN / FIN_LEAD；行锁流程同 #36；状态必须为 `提交待审`；置 `status=已驳回`、`approver=当前用户`、`approved_at=now()`、`approval_remark=remark`；占用自动释放（不再属于占用状态）；写 `audit_log`（`EXPENSE_REJECT`）；返回 200 `ExpenseDetailDto`（`balance` 为释放后的实时余额）。
+
+错误：400 `EXPENSE_REMARK_REQUIRED` / `VALIDATION_ERROR`；403 `FORBIDDEN`；404 `EXPENSE_NOT_FOUND`；409 `INVALID_STATUS_TRANSITION`。
+
+##### 39. POST /api/expense-requests/{requestId}/void
+
+请求：`{ "remark": "取消申请" }`（`remark` 可选，0–500 字，写入 `approval_remark` 与审计）。
+
+行为：角色 ADMIN（任意）或 APPLICANT（仅本人）；行锁流程同 #36；允许状态 `草稿` / `提交待审` / `审批通过占用`，其余（含已终态）409 `INVALID_STATUS_TRANSITION`；置 `status=已作废`、`approval_remark=remark`（如提供）；原为 `提交待审` / `审批通过占用` 时占用即时释放；写 `audit_log`（`EXPENSE_VOID`）；返回 200 `ExpenseDetailDto`。
+
+错误：400 `VALIDATION_ERROR`；403 `FORBIDDEN`；404 `EXPENSE_NOT_FOUND`；409 `INVALID_STATUS_TRANSITION`。
+
+##### 40. POST /api/expense-requests/{requestId}/pay
+
+请求：`{ "remark": "已付款核销" }`（`remark` 可选，0–500 字）。
+
+行为：角色 ADMIN / FIN_LEAD；行锁流程同 #36；状态必须为 `审批通过占用`，否则 409；置 `status=已支付核销`、`paid_at=now()`、`paid_by=当前用户`、`approval_remark=remark`（如提供）；占用 −amount、已发生 +amount，可用余额不变；写 `audit_log`（`EXPENSE_PAY`）；返回 200 `ExpenseDetailDto`。
+
+错误：400 `VALIDATION_ERROR`；403 `FORBIDDEN`；404 `EXPENSE_NOT_FOUND`；409 `INVALID_STATUS_TRANSITION`。
+
+##### 41. GET /api/configs/balance-hard-block
+
+响应 200：
+
+```json
+{
+  "key": "balance.hard_block_enabled",
+  "enabled": false
+}
+```
+
+规则：读取 `app_config.balance.hard_block_enabled`；`trim` 后忽略大小写等于 `"true"` → `true`，其余或缺失 → `false`。所有登录角色可读。
+
+##### 42. PUT /api/configs/balance-hard-block
+
+请求：`{ "enabled": true }`（必填 boolean）。
+
+行为：仅 ADMIN；写回 `app_config.config_value = enabled ? "true" : "false"`（缺失则插入），写 `audit_log`（`CONFIG_UPDATE`，entity_type=`APP_CONFIG`，entity_id=`balance.hard_block_enabled`，detail 含 oldValue / newValue）；返回 200 `{ "key": "balance.hard_block_enabled", "enabled": true }`。
+
+错误：400 `VALIDATION_ERROR`（enabled 为 null）；403 `FORBIDDEN`。
+
+### 14.6 审计设计
+
+- 复用 `AuditService.log(action, entityType, entityId, operator, detail)` 写入 `audit_log`；费用申请动作与状态更新同事务，保证有状态变更必有审计；
+- `entity_type = 'EXPENSE_REQUEST'`，`entity_id = String.valueOf(requestId)`；配置动作 `entity_type = 'APP_CONFIG'`，`entity_id = 'balance.hard_block_enabled'`；`operator = 当前登录用户`，`ip` 由既有 `AuditService` 解析；
+- `detail_json` 关键字段：`requestId, projectId, subjectCode, amount, fromStatus, toStatus, status, insufficientFlag, gap, available, remark`（按动作取用）；不记录令牌、密码等敏感信息。
+
+| 动作 | action | entity_type | detail_json 关键字段 |
+| --- | --- | --- | --- |
+| 创建草稿 | `EXPENSE_CREATE` | EXPENSE_REQUEST | requestId, projectId, subjectCode, amount, dept, status=草稿 |
+| 更新草稿 | `EXPENSE_UPDATE` | EXPENSE_REQUEST | requestId, projectId, subjectCode, amount, dept, remark |
+| 提交申请 | `EXPENSE_SUBMIT` | EXPENSE_REQUEST | requestId, projectId, subjectCode, amount, status=提交待审, insufficientFlag, gap, available |
+| 批准 | `EXPENSE_APPROVE` | EXPENSE_REQUEST | requestId, projectId, subjectCode, amount, status=审批通过占用, availability, remark |
+| 驳回 | `EXPENSE_REJECT` | EXPENSE_REQUEST | requestId, projectId, subjectCode, amount, status=已驳回, remark, gap, available |
+| 作废 | `EXPENSE_VOID` | EXPENSE_REQUEST | requestId, projectId, subjectCode, amount, fromStatus, status=已作废, remark |
+| 支付核销 | `EXPENSE_PAY` | EXPENSE_REQUEST | requestId, projectId, subjectCode, amount, status=已支付核销, remark |
+| 硬拦截开关变更 | `CONFIG_UPDATE` | APP_CONFIG | key=balance.hard_block_enabled, oldValue, newValue |
+
+> 既有「审计检索」页面（13.6）仍以调整记录为主体，本轮不改造其界面；费用申请审计数据可在 `audit_log` 中按 action / entity_type 检索，供后续审计页面扩展。
+
+### 14.7 前端页面与路由
+
+#### 14.7.1 路由表增量
+
+| 路径 | 组件 | 菜单 | 允许角色 |
+| --- | --- | --- | --- |
+| `/expenses` | `ExpenseRequestView.vue` | 费用申请 | ADMIN, APPLICANT |
+| `/expenses/new` | `ExpenseFormView.vue` | —（费用申请页内入口） | ADMIN, APPLICANT |
+| `/expenses/:requestId/edit` | `ExpenseFormView.vue` | —（本人草稿编辑） | ADMIN, APPLICANT |
+| `/expenses/:requestId` | `ExpenseDetailView.vue` | —（列表 / 审批页跳转） | ADMIN, APPLICANT, FIN_LEAD, AUDITOR |
+| `/expenses/approval` | `ExpenseApprovalView.vue` | 费用审批 | ADMIN, FIN_LEAD, AUDITOR |
+| `/expenses/:requestId/approval` | `ExpenseApprovalDetailView.vue` | —（审批列表跳转） | ADMIN, FIN_LEAD, AUDITOR |
+| `/budgets/adjustments`（既有，权限扩展） | `BudgetAdjustmentView.vue` | 调整申请（菜单显隐保持 ADMIN, FINANCE） | ADMIN, FINANCE, APPLICANT, FIN_LEAD |
+
+守卫沿用现有规则（`meta.roles` 不含当前角色 → `/403`；未登录 → `/login`）。注意静态段路由 `/expenses/new`、`/expenses/approval` 需声明在 `/expenses/:requestId` 之前（或依赖 Vue Router 静态优先匹配），避免被参数路由吞掉。
+
+`MainLayout.vue` 的 `activeMenu` 增量映射：
+
+- `/expenses/approval`、`/expenses/:id/approval` → `/expenses/approval`（需在 `/expenses` 前缀判断之前匹配）；
+- 其余 `/expenses*` → `/expenses`。
+
+菜单顺序：在「对账视图」之后追加「费用申请」（ADMIN、APPLICANT）、「费用审批」（ADMIN、FIN_LEAD、AUDITOR），按角色显隐。
+
+#### 14.7.2 角色矩阵增量
+
+| 功能 / 菜单 | ADMIN | FINANCE | FIN_LEAD | APPLICANT | PM | PMO | AUDITOR |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 费用申请（列表 / 新建 / 编辑草稿 / 提交 / 作废 / 详情） | ✓ | — | — | ✓（仅本人） | — | — | — |
+| 费用审批列表 / 审批页 · 查看 | ✓ | — | ✓ | — | — | — | ✓ |
+| 费用审批 · 批准 / 驳回 / 支付核销 | ✓ | — | ✓ | — | — | — | — |
+| 余额组件 / 余额下钻（只读） | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| 硬拦截开关 · 查看 | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| 硬拦截开关 · 切换 | ✓ | — | — | — | — | — | — |
+| 调整申请（迭代 2 既有，补救路径入口增量） | ✓ | ✓ | ✓（仅入口） | ✓（仅入口） | — | — | — |
+
+> APPLICANT 的「仅本人」由前端隐藏他人入口 + 后端强制归属校验双保证；AUDITOR 在审批页无任何写操作按钮。FINANCE、PM、PMO 无费用申请 / 审批菜单，调用对应接口返回 403。
+
+#### 14.7.3 页面与组件说明
+
+**公共组件 `BalancePanel.vue`（沿用 12.4，不重新设计视觉）**：
+
+- 位置：由页面放置——提交页在「项目+科目」选择区正下方置顶；审批页在页面顶部；
+- 三要素横排卡片：`预算额`（`balance.adjustedBudget`）/ `已占用+已发生`（`balance.used`）/ `可用余额`（`balance.available`，字号 24 加粗）；金额千分位两位小数；
+- 可用余额为负：数字 `#F56C6C`，右侧标签「已超支 ¥X」（X = `balance.overSpent`）；
+- props：`balance`、`loading`、`error`；事件：`retry`、`open-detail`；选择变化即刷新并显示加载态，失败显示重试按钮；
+- 点击任一卡片触发 `open-detail`，由页面打开 `BalanceDrilldownDrawer`（不自行请求数据）。
+
+**`BalanceDrilldownDrawer.vue`**：
+
+- 点击三要素卡片打开 Drawer（宽 720 / 60%），标题「余额构成明细 · {科目名}（{科目编码}）」；
+- 顶部展示预算额 / 占用合计 / 已发生合计 / 可用余额；下方两块表格（或 Tab）：
+  - 占用明细：单号（requestId）、金额、状态（提交待审 / 审批通过占用）、时间（createdAt）；
+  - 核销明细：单号、金额、状态（已支付核销）、时间（paidAt）；
+- 数据来自 `GET /api/balances/drilldown`；加载态 / 空态（「暂无占用明细」/「暂无核销明细」）/ 失败重试；只读。
+
+**`InsufficientBalanceDialog.vue`（沿用 12.5，宽 480）**：
+
+- 标题「科目余额不足」；内容：科目名（编码）、可用余额、本次申请额、缺口金额（红色 `#F56C6C`）；
+- 按钮顺序：主按钮「科目调剂」、次按钮「预算变更」、文字按钮「暂不处理，继续提交」；
+- `hardBlockEnabled = true`：隐藏「暂不处理，继续提交」，仅保留「科目调剂」「预算变更」与「取消」；
+- 事件：`remediate(type)`（type = `科目调剂` / `预算变更`，由父组件跳转）、`continue-submit`、`cancel`；关闭按钮 / 取消不提交。点「科目调剂」「预算变更」直接跳转（不自动保存草稿；用户可先在提交页保存草稿）。
+
+**费用申请列表 `ExpenseRequestView.vue`（`/expenses`）**：
+
+- 筛选区单行：项目下拉、科目下拉、状态下拉（全部 + 6 状态）、时间段、查询 / 重置；操作按钮行：`新建申请`（跳 `/expenses/new`）；
+- 表格列：单号、项目、科目、申请额、申请人、部门、提交时间（createdAt）、状态、余额标记、操作；分页 10/20/50；
+- APPLICANT 仅展示本人记录（后端强制）；
+- 状态列：草稿灰、提交待审蓝、审批通过占用绿、已支付核销绿、已驳回红、已作废红；`insufficient_flag=1` 时行内显示橙色标签「余额不足-待补救」（12.6）；
+- 操作列：`详情`（全部）；`编辑`、`提交`、`作废` 仅草稿且本人 / ADMIN；`作废` 亦对本人提交待审 / 审批通过占用记录可用；无删除按钮；
+- 空态插画 + 「暂无费用申请」+ 新建按钮；加载骨架屏；成功 Message 2 秒、失败 4 秒。
+
+**费用申请提交页 `ExpenseFormView.vue`（`/expenses/new`、`/expenses/:requestId/edit`）**：
+
+- 顶部选择区：项目下拉（沿用调整申请口径，仅状态 ≥ 立项完成可选；默认预选 R27001，编辑草稿时取草稿项目）、科目下拉（启用科目）；
+- 选择区正下方置顶 `BalancePanel`：项目 + 科目均选定后调用 `GET /api/balances`；切换项目 / 科目时立即清空旧余额并显示加载态，使用递增请求序号丢弃过期响应，确保不串显（AC-02-2）；失败显示重试；
+- 表单字段：申请金额（`el-input-number` 两位小数，> 0）、申请部门（必填，默认随科目预填 `subject.ownerDept`，可修改）、申请备注（textarea ≤ 500，可选）；
+- 工具栏右侧（仅 ADMIN 可见）：`el-switch`「余额不足硬拦截」，绑定 `GET/PUT /api/configs/balance-hard-block`，切换成功 Message 提示并刷新本地开关，失败回滚；
+- 底部按钮（右对齐）：保存草稿、提交申请、取消；
+- 保存草稿：校验项目 / 科目 / 金额 / 部门后 `POST /api/expense-requests`（编辑时为 `PUT`），成功提示并跳转详情或留在页面（设计：跳转 `/expenses/:requestId`）；
+- 提交申请：先做本地校验，再刷新一次余额（`GET /api/balances`）并读取开关；计算 `gap = max(0, amount − available)`：
+  - `gap > 0`：打开 `InsufficientBalanceDialog`（传入最新 subjects/科目名、可用余额、申请额、缺口）；
+    - 「科目调剂」→ 跳转 `/budgets/adjustments?tab=科目调剂&projectId={projectId}&toSubjectCode={subjectCode}`；
+    - 「预算变更」→ 跳转 `/budgets/adjustments?tab=预算变更&projectId={projectId}&subjectCode={subjectCode}`；
+    - 「暂不处理，继续提交」（仅软模式可见）→ 创建 / 更新草稿后调用 `POST /submit`；
+    - 硬拦截模式隐藏继续提交；即使前端放行，后端仍会 409 拒绝，页面展示后端 message 并刷新余额；
+  - `gap ≤ 0`：创建 / 更新草稿后调用 `POST /submit`；
+- 提交成功：Message「已提交」；若返回 `insufficientFlag=true`，Message 提示「已提交并标记：余额不足-待补救」；跳转 `/expenses/:requestId`（或刷新当前草稿为待审信息）；
+- 后端返回 409 `BALANCE_INSUFFICIENT`（并发 + 硬拦截）：ElMessage 4 秒展示后端 message，重新拉取余额与开关，不改变页面已有输入。
+
+**申请详情 `ExpenseDetailView.vue`（`/expenses/:requestId`）**：
+
+- 顶部信息卡：单号、项目、科目、申请金额、申请人、部门、状态标签（含「余额不足-待补救」橙标）、申请备注、创建 / 审批 / 核销时间、`approver`、`paidBy`、`approvalRemark`；
+- 实时余额区：`BalancePanel` + Drawer（只读，口径同提交页）；
+- 若 `insufficientFlag=true` 或 `gap > 0`：显示黄色 Alert（同审批页文案，不含审批操作）；
+- 底部操作按钮（按状态与角色）：
+  - 草稿 + 本人 / ADMIN：编辑（跳 `/expenses/:requestId/edit`）、提交申请（若缺口 > 0 弹 `InsufficientBalanceDialog`）、作废；
+  - 提交待审 + 本人 / ADMIN：作废；
+  - 审批通过占用 + 本人 / ADMIN：作废；
+  - 其他状态只读；FIN_LEAD / AUDITOR 查看详情时只读（审批动作在审批页完成）。
+
+**审批列表 `ExpenseApprovalView.vue`（`/expenses/approval`）**：
+
+- 筛选区：状态下拉（默认 `提交待审`；可选全部 / 提交待审 / 审批通过占用 / 已支付核销 / 已驳回 / 已作废）、项目、科目、时间段、查询 / 重置；
+- 表格列：单号、项目、科目、申请额、申请人、部门、提交时间、状态、余额标记、操作（查看 / 审批）；`insufficient_flag=1` 显示橙色「余额不足-待补救」；
+- 点击「审批」或行跳转 `/expenses/:requestId/approval`；AUDITOR 进入审批页只读；分页 10/20/50。
+
+**审批页 `ExpenseApprovalDetailView.vue`（`/expenses/:requestId/approval`）**：
+
+- 页面顶部置顶 `BalancePanel`（实时余额三要素，数据来自详情接口 `balance`，可点击下钻 Drawer）；
+- 当 `insufficientFlag=true` 或 `gap > 0`：紧接余额组件下方显示黄色 Alert：`科目余额不足：{科目名}（{科目编码}）｜可用余额（不含本申请）：¥{availableExcludingSelf}｜本次申请额：¥{amount}｜缺口金额：¥{gap}`（缺口红色），右侧/下方两个路径链接「科目调剂」「预算变更」，跳转 URL 同 14.7.5；
+- 申请信息区：单号、项目、科目、申请额、申请人、部门、申请备注、状态、`insufficientFlag` 标签、时间线（创建 / 审批 / 核销）、审批意见；
+- 底部操作按钮（ADMIN、FIN_LEAD 可见；AUDITOR 只读）：
+  - 状态 `提交待审`：`批准`、`驳回`（弹窗必填原因 1–500 字，确认后 `POST /reject`）；
+  - 状态 `审批通过占用`：`支付核销`（确认弹窗可填备注 → `POST /pay`）；
+  - 其他状态不显示操作按钮；
+- 每次动作完成后刷新详情（余额、状态、Alert 随之更新）；失败 ElMessage 4 秒展示后端 message。
+
+#### 14.7.4 页面线框（沿用 220px 菜单 / 56px 顶栏 / Element Plus 默认主题）
+
+```
+费用申请提交页（/expenses/new）
+┌ 顶部栏：费用申请 ──────────────────────────────────────────────────────────────┐
+├ 左侧菜单 220px ┬ 内容区 ───────────────────────────────────────────────────────┤
+│ 费用申请 ◀      │ 项目 [R27001 智能终端研发项目 ▾]  科目 [SAMPLE 样机 ▾]        │
+│                 │ ┌ 余额组件（置顶，选择区正下方）────────────────────────────┐ │
+│                 │ │ 预算额            │ 已占用+已发生      │ 可用余额（24px 加粗）│ │
+│                 │ │ ¥100,000.00       │ ¥50,000.00         │ ¥50,000.00        │ │
+│                 │ └────────────────────────────────────────────────────────┘ │
+│                 │ 申请金额 [60000.00]    申请部门 [研发部]                        │
+│                 │ 申请备注 [样机试制费用__________________________________]      │
+│                 │ 底部右侧：[保存草稿] [提交申请] [取消]                          │
+└─────────────────┴──────────────────────────────────────────────────────────────┘
+
+余额不足 Dialog（宽 480，基线 12.5）
+┌ Dialog「科目余额不足」 ────────────────────────────────────────────────────────┐
+│ 科目：样机（SAMPLE）                                                           │
+│ 可用余额：¥50,000.00        本次申请额：¥60,000.00                             │
+│ 缺口金额：¥10,000.00（红色 #F56C6C）                                           │
+│        [科目调剂]（主按钮）  [预算变更]（次按钮）  [暂不处理，继续提交]（文字）  │
+│  （硬拦截开启：隐藏「暂不处理，继续提交」，显示 [取消]）                         │
+└────────────────────────────────────────────────────────────────────────────────┘
+
+审批页（/expenses/:requestId/approval）
+┌ 顶部栏：费用审批 ──────────────────────────────────────────────────────────────┐
+│ ┌ 余额组件（页面顶部）──────────────────────────────────────────────────────┐ │
+│ │ 预算额 ¥100,000.00 │ 已占用+已发生 ¥110,000.00 │ 可用余额 ¥-10,000.00 红色 │ │
+│ │                                              [已超支 ¥10,000.00]           │ │
+│ └────────────────────────────────────────────────────────────────────────────┘ │
+│ ⚠ 黄色 Alert：科目余额不足：样机（SAMPLE）｜可用余额（不含本申请）¥50,000.00   │
+│   本次申请额 ¥60,000.00｜缺口金额 ¥10,000.00  [科目调剂] [预算变更]            │
+│ 申请单号：3  项目 R27001  科目 SAMPLE 样机  金额 ¥60,000.00  申请人 applicant   │
+│ 状态：提交待审  [余额不足-待补救]                                               │
+│ 底部右侧：[驳回] [批准]（提交待审）；或 [支付核销]（审批通过占用）；AUDITOR 只读 │
+└────────────────────────────────────────────────────────────────────────────────┘
+
+余额下钻 Drawer（点击任一余额卡片打开）
+┌ Drawer「余额构成明细 · 样机（SAMPLE）」──────────────────────────────────────┐
+│ 预算额 ¥100,000.00  占用 ¥30,000.00  已发生 ¥20,000.00  可用余额 ¥50,000.00   │
+│ 占用明细：单号 | 金额 | 状态 | 时间                                            │
+│   1 | ¥30,000.00 | 审批通过占用 | 2026-12-15 09:00                            │
+│ 核销明细：单号 | 金额 | 状态 | 时间                                            │
+│   2 | ¥20,000.00 | 已支付核销 | 2026-12-15 09:30                              │
+└────────────────────────────────────────────────────────────────────────────────┘
+```
+
+交互与反馈沿用基线：加载骨架屏、空态插画 + 文案、成功 Message 2 秒、失败 4 秒并给出后端 message；状态标签 12.6（草稿灰、提交待审蓝、审批通过占用绿、已支付核销绿、已驳回 / 已作废红、余额不足-待补救橙）；金额千分位两位小数，负数红色。
+
+#### 14.7.5 补救路径跳转与预填契约
+
+两条补救路径统一落到既有 `/budgets/adjustments` 页面（`BudgetAdjustmentView.vue`），不新建表单页：
+
+| 来源按钮 | 跳转 URL（query 契约） | 表单预填 |
+| --- | --- | --- |
+| 科目调剂（Dialog 主按钮 / 审批页 Alert 链接） | `/budgets/adjustments?tab=科目调剂&projectId={projectId}&toSubjectCode={subjectCode}` | 切到「科目调剂」Tab；项目下拉选中 `projectId` 并加载基线；**转入科目**预填当前余额不足科目 `subjectCode`；转出科目、金额、原因留空由用户填写 |
+| 预算变更（Dialog 次按钮 / 审批页 Alert 链接） | `/budgets/adjustments?tab=预算变更&projectId={projectId}&subjectCode={subjectCode}` | 切到「预算变更」Tab；项目下拉选中 `projectId` 并加载基线；科目预填 `subjectCode`；变动额、依据单据、原因留空由用户填写 |
+
+`BudgetAdjustmentView.vue` 增量改造：
+
+1. 读取 `route.query.tab`（`基线修正` / `科目调剂` / `预算变更`）设置 `formType`；
+2. 读取 `route.query.projectId`：`loadProjects()` 优先选中该 `projectId`（不再固定优先 R27001），选中后调用 `loadBaseline()`；若不存在或不满足 `eligible(status)` 则不预填并给出提示；
+3. 读取 `subjectCode` / `toSubjectCode` 写入对应表单字段（`form.toSubjectCode` 或 `form.subjectCode`）；若 query 中的科目不在 `subjectItems`（无有效基线）则忽略并提示；
+4. 原因、金额、变动额、依据单据不预填；用户提交后走迭代 2 既有调整创建 / 审批流程；
+5. 预填仅依赖 query 与现有接口，不需要新增后端预填接口；所需权限扩展见 14.5.1（路由 `meta.roles` + 调整创建 / 提交 / 列表 / 表单基线接口允许 APPLICANT、FIN_LEAD）。
+
+> 设计取舍：余额不足科目需要增加预算，因此「科目调剂」预填为**转入科目 = 当前科目**（从其他科目转入），而非转出科目；如需从当前科目调出由用户在表单中调整。该取舍记录于 14.13 假设。
+
+### 14.8 Docker Compose 启动方案
+
+`docker-compose.yml` 不变（mysql 33061→3306、backend 8081、frontend 8080，命名卷 `mysql-data`）。迭代 3 需重新构建 backend（Flyway 执行 `V5__expense_request.sql`）与 frontend（新增页面 / 路由）。
+
+```bash
+# 首次或代码更新后
+docker compose up -d --build
+docker compose ps                       # mysql healthy、backend healthy、frontend up
+open http://localhost:8080              # applicant / 123456、finlead / 123456、admin / admin123
+
+# 确认迁移
+docker compose logs backend | grep -i flyway
+# 预期包含 "Migrating schema `rd_budget` to version 5 - expense request"
+
+# 直连确认表结构、索引与配置
+mysql -h 127.0.0.1 -P 33061 -uroot -proot123 rd_budget \
+  -e "SHOW TABLES LIKE 'expense_request'; SHOW TABLES LIKE 'balance_lock'; SHOW INDEX FROM expense_request; SELECT config_key, config_value FROM app_config WHERE config_key='balance.hard_block_enabled';"
+```
+
+注意：
+
+- 旧库（已执行 V1–V4）启动后只执行 V5，不重跑历史迁移；全新库按 V1→V2→V3→V4→V5 顺序执行；
+- 迁移日志描述由文件名 `V5__expense_request.sql` 生成，为 `expense request`；
+- 前端镜像需重新构建以包含费用申请 / 审批路由与组件；
+- 工作空间既有构建方式（容器内构建 / 源码流式传入）沿用迭代 2 验收记录，不在本轮变更部署结构；
+- 若无需重启，演示时也可直接更新配置文件或执行 `UPDATE app_config SET config_value='true' WHERE config_key='balance.hard_block_enabled'` 切换硬拦截（页面 ADMIN 开关亦调用 #42 等价更新）。
+
+### 14.9 种子数据
+
+- 账号、科目、演示项目、基础配置全部沿用迭代 1（第 8 章），不新增账号与科目；
+  - 演示账号：`applicant / 123456`（APPLICANT，申请人）、`finlead / 123456`（FIN_LEAD，财务负责人）、`admin / admin123`（ADMIN）、`finance / 123456`（FINANCE）；
+  - 演示项目：`R27001 智能终端研发项目`（立项完成）；`R27999 预研项目`（未立项）；
+  - 科目：`SAMPLE 样机`（归口研发部，用于演示余额与费用流程）；其余 13 个科目启用；
+- `expense_request`、`balance_lock` **不预置任何记录**；费用申请的占用 / 已发生数据由演示流程经页面产生（见 demo-guide 迭代 3 章节：样机基线 ¥100,000 由迭代 1 页面录入并批准 → 30,000 提交/批准占用 → 20,000 提交/批准并支付核销已发生 → 60,000 余额不足演示 → 并发两笔提交验证 → 切换硬拦截开关验证）；
+- 配置 `balance.hard_block_enabled = false` 由 V1 种入，V5 以 `INSERT IGNORE` 兜底，不覆盖既有值；
+- 不新增预算金额种子（保持 BR-01-5）；`balance_lock` 锁行在首次提交时按需创建（`INSERT IGNORE`）。
+
+### 14.10 测试设计（自测步执行）
+
+| 层级 | 用例 |
+| --- | --- |
+| 单元测试 | `ExpenseRequestServiceTest`：创建草稿不占余额；提交足额 → `提交待审`、`insufficient_flag=0`；提交不足软模式 → `提交待审`、`insufficient_flag=1`、返回 gap；硬拦截开启不足 → 409 `BALANCE_INSUFFICIENT` 且保持草稿；批准仅 `提交待审`；驳回必填原因且释放占用；作废释放占用、终态拒绝；支付核销仅 `审批通过占用`（占用转已发生、可用不变）；非法状态迁移 409；APPLICANT 越权 403；每步写审计 |
+| 单元测试 | `BalanceServiceTest`（升级）：调整后预算 = 公司承担基线 + 已批准 delta（待审批 / 驳回不计、客户承担不纳入）；占用 = 提交待审 + 审批通过占用；已发生 = 已支付核销；可用 = 调整后 − 占用 − 已发生；样机 100,000 / 30,000 / 20,000 → 可用 50,000（AC-02-1）；负余额 `overSpent/overSpentFlag`；无有效版本返回 0；下钻明细与合计 |
+| 单元测试 | `AppConfigServiceTest`（扩展）：`hardBlockEnabled` 解析 `true/false`（含大小写 / 空格 / 缺失 / 非法回退 false）；`setHardBlockEnabled` 写回；`ConfigController` 权限（非 ADMIN PUT → 403） |
+| 单元测试 | `ReconciliationServiceTest`（更新）：对账占用 / 已发生 / 余额接入费用聚合，六列与合计一致；CSV 数值同步 |
+| MockMvc | `ExpenseRequestControllerTest`：角色权限（APPLICANT 仅本人；FINANCE / PM → 403；AUDITOR 可读不可写）；参数校验 400（金额 ≤ 0、两位小数、缺部门、驳回空原因）；404 申请 / 项目 / 科目；409 状态迁移；硬拦截 409；#17 / #18 / #31 返回字段与口径；#41 / #42 开关读写 |
+| 并发验证 | 服务层单测验证提交路径调用 `ensureRow` + `lockRow` 并在锁内重算；自测步在运行容器上以两会话并发提交（余额仅够一笔边界）验证：两笔均正确入账、占用合计等于两笔金额、第二笔 `insufficient_flag=1`、可用余额转负、无丢失更新（记录于 `docs/test-report.md`，AC-02-5） |
+| 回归 | 迭代 1、迭代 2 既有 `mvn test` 全绿（既有 Balance / Reconciliation 用例随构造参数与口径更新）；前端 `npm ci && npm run build` 成功 |
+
+### 14.11 AC 映射
+
+| AC | 设计落点 | 验证方式 |
+| --- | --- | --- |
+| AC-02-1 样机基线 ¥100,000、占用 ¥30,000、已发生 ¥20,000 → 提交页可用 ¥50,000 | 14.3.4 余额口径；#17 升级；`BalancePanel` 置于提交页选择区正下方 | 按演示流程构造数据后打开提交页（R27001 + SAMPLE），三卡片显示 100,000 / 50,000 / 50,000；接口 #17 返回值核对 |
+| AC-02-2 切换项目 / 科目余额即时刷新且不串显 | 提交页 `@change` 清空旧值 + 加载态 + 请求序号丢弃过期响应；#17 按项目+科目实时聚合 | 快速切换项目 / 科目，观察余额随选择变化、无旧科目残留；失败可重试 |
+| AC-02-3 审批页三要素与提交页一致 | 审批页详情接口 `balance` 复用同一 `BalanceService` 口径；同一时刻两页显示相同三要素 | 打开提交页与审批页（同项目+科目）对比 预算额 / 已占用+已发生 / 可用余额 |
+| AC-02-4 提交后占用增加，驳回后占用释放余额回退 | #36 提交进入占用状态；#38 驳回 / #39 作废移出占用状态；占用实时聚合 | 提交后查 #17/下钻确认占用 +amount；驳回后再查占用恢复、可用回退 |
+| AC-02-5 两笔并发余额仅够一笔，均正确入账无丢失更新，第二笔可用转负并触发提示 | `balance_lock` 行锁 + 独立事务 `INSERT IGNORE` + 事务内 `SELECT ... FOR UPDATE` 锁内重算；软模式落库并标记不足 | 容器双会话并发提交边界金额：两笔记录均存在、占用合计正确、第二笔 `insufficient_flag=1`、可用余额为负、无异常 |
+| AC-03-1 可用 ¥50,000 申请 ¥60,000 → 缺口 ¥10,000 | `gap = max(0, amount − available)`；`InsufficientBalanceDialog` 展示四要素 | 提交页输入 60,000 点提交，Dialog 显示 科目 样机（SAMPLE）、可用 50,000、申请额 60,000、缺口 10,000 红色 |
+| AC-03-2 两按钮可见可点，跳转对应表单并预填项目 / 科目 | 14.7.5 query 契约 + `BudgetAdjustmentView` prefill + 路由 / 接口权限扩展 | 点「科目调剂」→ `/budgets/adjustments?tab=科目调剂&projectId=R27001&toSubjectCode=SAMPLE` 且转入科目预填 SAMPLE；点「预算变更」→ `tab=预算变更` 且科目预填 SAMPLE |
+| AC-03-3 不足仍提交成功并标记「余额不足-待补救」 | 软模式提交：`status=提交待审`、`insufficient_flag=1`；列表 / 详情 / 审批页橙色标签 | Dialog 点「暂不处理，继续提交」→ 成功；接口返回 `insufficientFlag=true`、`insufficientLabel=余额不足-待补救`；列表行显示橙标 |
+| AC-03-4 审批页同样显示提示与两入口 | 审批页顶部 `BalancePanel` + 黄色 Alert（四要素 + 两链接，缺口红色）；`availableExcludingSelf` 口径 | FIN_LEAD 打开该申请审批页：顶部三要素与 Alert 缺口 ¥10,000、两链接可跳转并预填 |
+| AC-03-5 切换硬拦截开关行为随之变化（默认关闭） | #41 / #42 + 提交页 ADMIN 开关；开启时 Dialog 隐藏继续提交、后端 409 `BALANCE_INSUFFICIENT`；默认 `false`（V1 / V5） | 默认不足可提交；切 `true` 后不足提交被拒并提示缺口，申请仍草稿；再切回 `false` 恢复软提示 |
+
+### 14.12 里程碑与提交
+
+| 里程碑 | 内容 | 提交信息 |
+| --- | --- | --- |
+| 本轮设计 | `docs/design.md` 追加迭代 3 章节 | `feat: add design docs` |
+| M1 | V5 迁移、`expense_request` 实体 / 仓储、费用申请状态机 API（创建 / 更新草稿 / 提交 / 批准 / 驳回 / 作废 / 支付核销）、余额服务接入调整后预算与占用 / 已发生、审计日志、对账 / 首页口径统一 | `feat: expense request workflow with occupancy` |
+| M2 | 余额组件（BalancePanel）、余额不足 Dialog 与两补救路径跳转预填、审批页 Alert 与两入口、硬拦截开关 API / 页面开关、调整申请预填与权限扩展 | `feat: insufficient balance soft alert and remediation paths` |
+| M3 | `balance_lock` 并发行锁串行化（独立事务 `INSERT IGNORE` + `SELECT ... FOR UPDATE`）与并发验证、余额下钻 API 与 Drawer | `feat: concurrency lock and balance drilldown` |
+
+每个里程碑执行容器内 `mvn test` 与前端 `npm ci && npm run build`，提交并推送 `main`。
+
+### 14.13 迭代 3 假设
+
+1. 全局余额口径按工单与 14.1 公式执行：调整后预算 = 有效版本（最大 version 且已批准 / 已冻结）公司承担基线 + Σ 已批准调整 delta；占用 = `提交待审` + `审批通过占用`；已发生 = `已支付核销`；可用 = 调整后预算 − 占用 − 已发生；客户承担预算仅展示。
+2. 费用申请状态与流转：`草稿 → 提交待审 → 审批通过占用 → 已支付核销`；`提交待审 → 已驳回`；`草稿 / 提交待审 / 审批通过占用 → 已作废`；已驳回 / 已作废 / 已支付核销为终态；被驳回后需重新发起新申请，不提供驳回后再次提交。
+3. 不设冗余余额字段 / 缓存，占用与已发生由 `expense_request` 状态实时聚合；`/api/balances`、`/api/projects/{projectId}/balances`、下钻、审批详情、对账视图 / CSV、首页可用余额合计统一同一口径（无 5 分钟以上缓存或滞后）。
+4. 工单表结构未列的 `approver`、`paid_by`、`approval_remark` 作为设计补充字段，用于审批 / 核销 / 作废回显与审计；`approval_remark` 保存流程意见（驳回必填 1–500 字，其余动作可选），`remark` 保持申请备注语义。
+5. `dept` 必填，前端默认预填所选科目的 `owner_dept`（归口部门）并可修改；`applicant` 由服务端取当前登录用户写入，不接受请求体传入。
+6. 余额不足判定在锁内以「提交前可用余额」计算：`gap = max(0, amount − available)`；软模式写入 `insufficient_flag = gap > 0 ? 1 : 0` 并进入 `提交待审`（占用立即增加，可用余额可能为负并按 12.4 展示「已超支 ¥X」）；硬拦截开启且 `gap > 0` 时返回 409 `BALANCE_INSUFFICIENT`，申请保持草稿且不写提交审计。
+7. `insufficient_flag` 为提交时点快照标记，后续不自动清除；审批页 Alert 在 `insufficientFlag=true` 或实时 `gap > 0` 时展示；详情 / 审批缺口按 `availableExcludingSelf = available + (本申请处于提交待审或审批通过占用 ? amount : 0)` 计算，避免把本申请自身占用重复计为缺口（演示中提交 60,000 后：当前可用 −10,000，Alert 可用余额（不含本申请）50,000、缺口 10,000）。
+8. 硬拦截开关：`balance.hard_block_enabled` 由 `app_config` 存储 `'true'/'false'`，读取时忽略大小写与首尾空格，缺失 / 非法默认 `false`；读取接口对所有登录角色开放，切换仅 ADMIN；也允许演示通过直接改库切换；开关变更写 `audit_log`（`CONFIG_UPDATE`）。
+9. 并发控制仅针对同项目 + 同科目：提交、批准、驳回、作废、支付核销事务均走 `balance_lock` 行锁（独立事务 `INSERT IGNORE` 保证行存在后，业务事务 `SELECT ... FOR UPDATE`，锁内重读申请状态并重算余额；状态非预期返回 409）；跨科目不互斥；调整审批改变调整后预算不持有 `balance_lock`，余额在锁内按最新已提交数据实时计算。
+10. 权限矩阵按 14.7.2 执行：费用申请 / 提交 / 作废为 ADMIN、APPLICANT（仅本人）；批准 / 驳回 / 支付核销为 ADMIN、FIN_LEAD；审批页与详情查看含 AUDITOR 只读；FINANCE、PM、PMO 无费用申请权限。
+11. 为落地 BR-03-3「跳转迭代 2 表单并预填项目 / 科目」，将调整申请路由及调整创建 / 提交 / 列表 / 详情 / 表单基线接口权限扩展至 APPLICANT、FIN_LEAD（菜单显隐与调整审批权限不变）；预填 query 约定为科目调剂 `tab=科目调剂&projectId&toSubjectCode`、预算变更 `tab=预算变更&projectId&subjectCode`；科目调剂将当前不足科目预填为「转入科目」；不自动预填金额与原因。
+12. 硬拦截开关开启时，余额不足 Dialog 隐藏「暂不处理，继续提交」，仅保留「科目调剂」「预算变更」与「取消」；审批页 Alert 的两个路径链接不受硬拦截开关影响，始终展示。
+13. 金额合法性：`amount > 0`、最多两位小数、整数位不超过 12 位；全链路 `BigDecimal` 两位小数 `HALF_UP`；非法金额 400 `EXPENSE_AMOUNT_INVALID`。
+14. 无有效预算版本的项目余额按 0 返回（不报 409）；费用提交按不足处理（软模式标记 / 硬拦截拒绝）；R27999 不参与本迭代演示流程；费用申请不做项目状态限制的前端硬拦（提交页项目下拉沿用状态 ≥ 立项完成的可选口径，与调整申请页一致）。
+15. 支付核销仅为状态流转（记录 `paid_at` / `paid_by` / 审计），不对接真实支付或财务外部系统；不新增费用申请 / 预算种子数据（BR-01-5）；草稿不占余额；`balance_lock` 行按需创建。
+16. 对账视图与首页统计仅统一余额口径，不新增报表页面 / 导出格式（沿用迭代 2 CSV 列结构，占用 / 已发生数值接入实时费用数据）。
