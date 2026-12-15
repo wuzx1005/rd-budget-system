@@ -1,13 +1,13 @@
 # 研发项目预算管理系统 · 系统设计
 
-> 文档性质：系统总设计（逐迭代累积）。本文件由各迭代设计步骤持续追加章节，当前包含「迭代 1 ~ 迭代 3」。
+> 文档性质：系统总设计（逐迭代累积）。本文件由各迭代设计步骤持续追加章节，当前包含「迭代 1 ~ 迭代 4」。
 
 | 项目 | 内容 |
 | --- | --- |
 | 系统名称 | 研发项目预算管理系统（IPD 全周期 · 科目余额管控） |
 | 仓库 | `rd-budget-system` |
 | 主分支 | `main` |
-| 当前迭代 | 迭代 3：费用申请 + 实时余额 + 余额不足软提示与两条补救路径（FR-02 / FR-03） |
+| 当前迭代 | 迭代 4：四维报表、Excel 导出、EWP 结算与整体交付（FR-05 + 全量回归） |
 | 金额规范 | 人民币元，`DECIMAL(14,2)`，页面两位小数 + 千分位 |
 | 时间规范 | 后端 `Asia/Shanghai`；接口日期 `yyyy-MM-dd`，时间 ISO-8601 |
 
@@ -23,10 +23,10 @@
 | --- | --- |
 | 迭代 1（已交付） | 工程骨架、Docker Compose、Flyway V1、登录/JWT/RBAC、项目主数据、科目字典、预算基线录入→会审→冻结（FR-01）、余额计算服务基础、配置与审计日志 |
 | 迭代 2（已交付） | 预算调整留痕与审计（FR-04）：三类调整、成对守恒、审批生效、审计检索、对账视图 |
-| 迭代 3（本轮） | 费用申请（草稿→提交待审→审批通过占用→已支付核销）、余额组件三要素与下钻、余额不足软提示与两条补救路径（科目调剂 / 预算变更）、并发余额行锁（FR-02 / FR-03） |
-| 迭代 4 | 报表、结算、执行率监控 |
+| 迭代 3（已交付） | 费用申请（草稿→提交待审→审批通过占用→已支付核销）、余额组件三要素与下钻、余额不足软提示与两条补救路径（科目调剂 / 预算变更）、并发余额行锁（FR-02 / FR-03） |
+| 迭代 4（本轮） | 四维预算执行报表与 Excel 导出、执行率超阈值高亮、EWP 结算（待结算/已结算/锁定/重开）、FR-01~FR-04 全量回归与整体交付（FR-05） |
 
-本轮**不做**：报表、结算、外部系统对接、移动端适配。
+本轮**不做**：真实支付 / 会计核算、外部系统对接、移动端适配。
 
 ---
 
@@ -2754,3 +2754,847 @@ mysql -h 127.0.0.1 -P 33061 -uroot -proot123 rd_budget \
 14. 无有效预算版本的项目余额按 0 返回（不报 409）；费用提交按不足处理（软模式标记 / 硬拦截拒绝）；R27999 不参与本迭代演示流程；费用申请不做项目状态限制的前端硬拦（提交页项目下拉沿用状态 ≥ 立项完成的可选口径，与调整申请页一致）。
 15. 支付核销仅为状态流转（记录 `paid_at` / `paid_by` / 审计），不对接真实支付或财务外部系统；不新增费用申请 / 预算种子数据（BR-01-5）；草稿不占余额；`balance_lock` 行按需创建。
 16. 对账视图与首页统计仅统一余额口径，不新增报表页面 / 导出格式（沿用迭代 2 CSV 列结构，占用 / 已发生数值接入实时费用数据）。
+
+---
+
+## 15. 迭代 4：四维报表、Excel 导出、EWP 结算与整体交付（FR-05 + 全量回归）
+
+> 本章为迭代 4 增量设计，叠加在迭代 1、迭代 2、迭代 3 设计之上。技术栈、端口、金额规范、角色体系、种子账号与 UI/UE 基线（第 12 章，重点 12.6 状态与反馈）全部沿用，不重新设计视觉风格。本章完成后即形成全系统总设计（迭代 1 ~ 迭代 4）。
+
+### 15.1 目标与范围
+
+**目标**：完成四维预算执行报表、Excel 导出、执行率超阈值高亮、EWP 结算与预算锁定 / 重开（FR-05），并对 FR-01~FR-04 做全量回归，形成完整交付文档。
+
+**做**：
+
+1. 四维报表：项目 / 科目 / 阶段 / 月份可组合筛选；指标含预算额、调整累计、调整后预算、占用、已发生、可用余额、执行率（= 已发生 / 调整后预算）、超支科目数；
+2. 执行率 > 阈值（`report.execution_rate_threshold`，默认 `1.00`）的科目行高亮（页面警告色 `#E6A23C`，Excel 同步标记 / 填充）；
+3. Excel 导出（Apache POI，`poi-ooxml 5.3.0` 已在 `pom.xml` 引入，本轮首次使用），列与页面表格一致，金额两位小数千分位；
+4. EWP 结算：PMO 将项目标记「待结算」（要求 `current_node=EWP`）→ 冻结预算 → 汇总 → 生成结算单（预算总额 / 调整累计 / 实际发生 / 结余或超支 / 各科目明细）；
+5. 结算后锁定：预算与调整写接口返回 409「项目已锁定结算，需先重开结算」；重开结算写操作审计并恢复项目 `status=进行中`，恢复可调整；
+6. 全量回归与整体交付：`docs/demo-guide.md` 完整可复现脚本、`README.md`、`docs/openapi.yaml`（OpenAPI 3.0，覆盖迭代 1~4 全部接口）、最终 `docs/test-report.md` 与 `docs/acceptance.md`；单项目 1 万条费用申请性能造数脚本与实测记录（AC-NFR-6）。
+
+**不做**：真实支付 / 会计核算、外部系统对接、移动端适配；不修改 V1~V5 迁移脚本；不新增预算 / 费用种子金额（BR-01-5）。
+
+**全局核心口径（报表与结算沿用迭代 3，全系统一致）**：
+
+> **预算额（原始基线）** = 有效版本（项目下最大 `version` 且 `status IN ('已批准','已冻结')`）中 `bear_party='公司承担'` 基线合计
+>
+> **调整累计** = Σ `budget_adjustment.delta`，同项目（+ 同科目）且 `status='已批准'`
+>
+> **调整后预算** = 预算额 + 调整累计
+>
+> **占用** = Σ `expense_request.amount`，同项目（+ 同科目）且 `status IN ('提交待审','审批通过占用')`
+>
+> **已发生 / 实际发生** = Σ `expense_request.amount`，同项目（+ 同科目）且 `status='已支付核销'`
+>
+> **可用余额** = 调整后预算 − 占用 − 已发生
+>
+> **执行率** = 已发生 ÷ 调整后预算（调整后预算 > 0 时按 4 位小数 `HALF_UP`；调整后预算 ≤ 0 时返回 `null`）
+>
+> **结算结余** = 调整后预算 − 实际发生（= 预算总额 + 调整累计 − 实际发生，可为负；BR-05-4，不扣减占用）
+>
+> - 客户承担基线仅展示 / 对账参考，不进入报表余额口径与结算单金额；
+> - 所有金额 `DECIMAL(14,2)`，服务端 `BigDecimal` 两位小数 `HALF_UP`，接口金额为 number；报表与结算查询实时聚合数据库，不设缓存。
+
+### 15.2 系统架构与代码落点
+
+#### 15.2.1 架构变化
+
+不新增运行时组件：仍为 `nginx(frontend) → Spring Boot 3(backend) → MySQL 8` 三容器；`docker-compose.yml`、端口（前端 8080 / 后端 8081 / MySQL 宿主 33061）与镜像构建方式不变。迭代 4 新增：
+
+- Flyway 迁移 `V6__settlement.sql`（`settlement` 表、项目状态注释扩展、执行率阈值配置兜底）；V1~V5 一律不修改；
+- 报表领域服务 `ReportService`（只读聚合 + 高亮判定 + POI Excel 生成，无状态、无缓存）；
+- 结算领域服务 `SettlementService`（标记待结算、生成结算单、重开、结算锁校验）；
+- 预算版本与预算调整写接口统一接入结算锁校验（调用 `SettlementService.ensureNotLocked(projectId)`，锁定态抛 409 `SETTLEMENT_LOCKED`）；
+- 结算状态变更使用项目行锁（`ProjectRepository` 悲观写锁 `SELECT ... FOR UPDATE`）串行化同项目并发操作；
+- 前端新增执行报表页、EWP 结算页及对应 API / 路由 / 菜单；项目表单状态选项扩展。
+
+#### 15.2.2 后端模块增量
+
+| 包 | 新增 / 变更文件 | 职责 |
+| --- | --- | --- |
+| `entity` | `Settlement`（新增） | `settlement` 表实体 |
+| `repository` | `SettlementRepository`（新增） | 结算单分页检索（按项目筛选）、按项目取最新结算单、判断是否存在 |
+| `repository` | `ProjectRepository`（升级） | 新增悲观写锁查询（`@Lock(PESSIMISTIC_WRITE)` 按主键锁定项目行） |
+| `repository` | `BudgetBaselineRepository`（升级） | 项目 / 科目维度公司承担基线汇总；按阶段 / 月份筛选的科目基线汇总（报表） |
+| `repository` | `BudgetAdjustmentRepository`（升级） | 已批准 delta 按项目 / 科目汇总（报表与结算复用） |
+| `repository` | `ExpenseRequestRepository`（升级） | 按项目分科目占用 / 已发生汇总；项目维度按状态汇总（报表与结算复用） |
+| `dto` | `ReportDtos`（新增） | `ReportResponse`（`filters / threshold / summary / items`）、`ReportItem`、`ReportSummary` |
+| `dto` | `SettlementDtos`（新增） | `EwpProjectDto`、`SettlementSummaryDto`、`SettlementDetailDto`（含 `details[]`）、`ReopenSettlementRequest` |
+| `service` | `ReportService`（新增） | 四维筛选参数校验、多维度聚合组装、执行率与高亮 / 超支科目数计算、Apache POI 生成 `.xlsx` |
+| `service` | `SettlementService`（新增） | 标记待结算、生成结算单（事务 + 项目行锁 + 汇总 + detail_json）、列表 / 详情、重开结算、`ensureNotLocked` 结算锁校验与审计 |
+| `service` | `ProjectService`（升级） | 项目状态枚举扩展（进行中 / 待结算 / 已结算）；`待结算 / 已结算` 仅允许结算接口写入；锁定态项目编辑返回 409 `SETTLEMENT_LOCKED` |
+| `service` | `BudgetVersionService`（升级） | `createVersion / saveLines / submit / approve / returnToDraft` 先执行 `ensureNotLocked(projectId)` |
+| `service` | `BudgetAdjustmentService`（升级） | `create / submit / approve / reject` 先执行 `ensureNotLocked(projectId)`（按调整记录所属项目） |
+| `service` | `AppConfigService`（升级） | 新增 `executionRateThreshold()`：读取 `report.execution_rate_threshold`，缺失 / 非法 / ≤0 回退 `1.00` |
+| `controller` | `ReportController`（新增） | `GET /api/reports/budget-execution`、`GET /api/reports/budget-execution/export`（#43 / #44） |
+| `controller` | `SettlementController`（新增） | EWP 项目列表、标记待结算、生成结算单、结算单列表 / 详情、重开结算（#45~#50） |
+| `common` | `DomainConstants`（增量） | 项目状态 `进行中` / `待结算` / `已结算`、`PROJECT_EDITABLE_STATUSES`、结算预警状态集合、审计动作常量 |
+
+> 依赖方向：`ReportService → 各汇总 Repository + AppConfigService`；`SettlementService → ProjectRepository + 各汇总 Repository + SubjectRepository + AuditService`；`BudgetVersionService / BudgetAdjustmentService / ProjectService → SettlementService.ensureNotLocked`。`SettlementService` 不依赖 `BudgetVersionService / BudgetAdjustmentService`，无循环依赖。`pom.xml` 无需新增依赖（`poi-ooxml 5.3.0` 已存在）。
+
+#### 15.2.3 前端模块增量
+
+| 目录 | 新增 / 变更文件 | 说明 |
+| --- | --- | --- |
+| `api` | `reports.js`（新增） | 报表查询（JSON）与 Excel 导出（`responseType: 'blob'` + 文件名解析） |
+| `api` | `settlements.js`（新增） | EWP 项目列表、标记待结算、生成结算单、结算单列表 / 详情、重开结算 |
+| `views` | `BudgetExecutionReportView.vue`（新增） | 四维报表页：筛选区 + 汇总卡片 + 指标表 + 高亮 + 导出按钮 |
+| `views` | `SettlementView.vue`（新增） | 结算页：EWP 项目列表 + 结算单记录列表 + 生成 / 重开 / 明细查看入口（仅 PMO/ADMIN） |
+| `components` | `SettlementDetailDrawer.vue`（新增） | 结算单只读明细 Drawer：汇总指标 + 各科目明细表 + 重开按钮（按状态） |
+| `views` | `ProjectFormView.vue`（升级） | 项目状态下拉扩展 `进行中`；`待结算 / 已结算` 项目状态只读并提示通过结算页重开 |
+| `constants` | `roles.js`（增量） | 新增菜单「执行报表」（全部角色）、「EWP 结算」（ADMIN、PMO） |
+| `router` | `index.js`（增量） | 新增 `/reports/execution`、`/settlements` 路由及 `meta.roles` |
+| `layouts` | `MainLayout.vue`（增量） | `activeMenu` 增加 `/reports`、`/settlements` 前缀映射 |
+| `utils` | `format.js`（增量） | `PROJECT_STATUS_TYPES` 增加 进行中 / 待结算 / 已结算；`formatRate(rate)`（null → `—`，否则两位小数百分比） |
+
+#### 15.2.4 目录结构增量
+
+```
+backend/src/main/
+├── java/com/rdbudget/
+│   ├── entity/Settlement.java
+│   ├── repository/SettlementRepository.java
+│   ├── repository/ProjectRepository.java               （升级：悲观写锁）
+│   ├── repository/BudgetBaselineRepository.java        （升级：报表 / 结算汇总）
+│   ├── repository/BudgetAdjustmentRepository.java      （升级：项目级汇总）
+│   ├── repository/ExpenseRequestRepository.java        （升级：项目级汇总）
+│   ├── dto/ReportDtos.java
+│   ├── dto/SettlementDtos.java
+│   ├── service/ReportService.java
+│   ├── service/SettlementService.java
+│   ├── service/ProjectService.java                     （升级）
+│   ├── service/BudgetVersionService.java               （升级：结算锁）
+│   ├── service/BudgetAdjustmentService.java            （升级：结算锁）
+│   ├── service/AppConfigService.java                   （升级：阈值读取）
+│   ├── controller/ReportController.java
+│   ├── controller/SettlementController.java
+│   └── common/DomainConstants.java                     （增量）
+└── resources/db/migration/
+    └── V6__settlement.sql
+
+frontend/src/
+├── api/reports.js
+├── api/settlements.js
+├── components/SettlementDetailDrawer.vue
+├── views/BudgetExecutionReportView.vue
+├── views/SettlementView.vue
+└── views/ProjectFormView.vue                           （升级）
+
+scripts/perf/seed-10000-expenses.sql                    （AC-NFR-6 可重复造数脚本）
+docs/openapi.yaml                                       （M3 新增，全量接口 OpenAPI 3.0）
+```
+
+> 迁移版本说明：V1（迭代1 初始建表）、V2/V3（迭代1 两轮枚举返工）、V4（迭代2 预算调整）、V5（迭代3 费用申请）均已执行且不得修改；迭代 4 唯一新增迁移为 `V6__settlement.sql`。
+
+### 15.3 数据模型（Flyway V6）
+
+#### 15.3.1 `settlement` 表
+
+| 字段 | 类型 | 约束 | 说明 |
+| --- | --- | --- | --- |
+| settlement_id | BIGINT | PK, AUTO_INCREMENT | 结算单号，页面展示该 ID |
+| project_id | VARCHAR(20) | NOT NULL, FK→project | 项目编号 |
+| budget_total | DECIMAL(14,2) | NOT NULL | 预算总额 = 有效版本公司承担基线合计（所有科目） |
+| adjustment_total | DECIMAL(14,2) | NOT NULL | 调整累计 = Σ 已批准 `budget_adjustment.delta`（所有科目） |
+| actual_total | DECIMAL(14,2) | NOT NULL | 实际发生 = Σ `已支付核销` 费用申请金额（所有科目） |
+| balance | DECIMAL(14,2) | NOT NULL | 结余 = `budget_total + adjustment_total − actual_total`，可为负（超支） |
+| detail_json | TEXT | NULL | 各科目明细 JSON 数组（生成时点快照，只读） |
+| created_by | VARCHAR(50) | NOT NULL | 生成人 username（当前登录用户） |
+| created_at | DATETIME | NOT NULL DEFAULT CURRENT_TIMESTAMP | 生成时间 |
+
+约束与索引：
+
+```sql
+PRIMARY KEY (settlement_id)
+KEY idx_settlement_project (project_id)
+KEY idx_settlement_created (created_at)
+CONSTRAINT fk_settlement_project FOREIGN KEY (project_id) REFERENCES project (project_id)
+```
+
+- 结算单 append-only：不提供更新 / 删除接口与页面入口；重开结算不修改 `settlement` 行，仅变更 `project.status` 并写 `audit_log` 留痕；
+- 同一项目可存在多条历史结算单（重开后再次结算会新增一行）；「当前生效结算单」= 该项目 `settlement_id` 最大的一条，且仅当 `project.status='已结算'` 时生效（接口派生 `effective` 字段，不落库）。
+
+`detail_json` 结构（JSON 数组，覆盖全部 14 个科目，按 `subject_code` 升序）：
+
+```json
+[
+  {
+    "subjectCode": "SAMPLE",
+    "subjectName": "样机",
+    "budgetAmount": 100000.00,
+    "adjustmentTotal": 0.00,
+    "adjustedBudget": 100000.00,
+    "occupied": 30000.00,
+    "actualTotal": 20000.00,
+    "balance": 80000.00
+  }
+]
+```
+
+- `budgetAmount` = 该科目有效版本公司承担基线；`adjustmentTotal` = 已批准 delta；`adjustedBudget = budgetAmount + adjustmentTotal`；`occupied` = 提交待审 + 审批通过占用（补充展示，不参与 `balance`）；`actualTotal` = 已支付核销；`balance = adjustedBudget − actualTotal`（BR-05-4）；
+- 明细为生成结算单时点快照；无基线 / 无发生科目金额为 `0.00`，仍列出以保证「各科目明细齐全」。
+
+#### 15.3.2 迁移脚本内容
+
+`V6__settlement.sql`：
+
+```sql
+ALTER TABLE project
+    MODIFY COLUMN status VARCHAR(20) NOT NULL
+    COMMENT = '项目状态：未立项/立项中/立项完成/开发中/进行中/已结项/待结算/已结算';
+
+CREATE TABLE settlement (
+    settlement_id    BIGINT        NOT NULL AUTO_INCREMENT,
+    project_id       VARCHAR(20)   NOT NULL,
+    budget_total     DECIMAL(14,2) NOT NULL,
+    adjustment_total DECIMAL(14,2) NOT NULL,
+    actual_total     DECIMAL(14,2) NOT NULL,
+    balance          DECIMAL(14,2) NOT NULL,
+    detail_json      TEXT          NULL,
+    created_by       VARCHAR(50)   NOT NULL,
+    created_at       DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (settlement_id),
+    KEY idx_settlement_project (project_id),
+    KEY idx_settlement_created (created_at),
+    CONSTRAINT fk_settlement_project FOREIGN KEY (project_id) REFERENCES project (project_id)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT = 'EWP 结算单（append-only，重开以审计留痕）';
+
+INSERT IGNORE INTO app_config (config_key, config_value, description)
+VALUES ('report.execution_rate_threshold', '1.00', '执行率预警阈值（迭代4生效）');
+```
+
+1. `ALTER TABLE project MODIFY COLUMN status ...` 仅修改列注释，不改变列类型 / 可空性，不丢失既有数据；
+2. `report.execution_rate_threshold` 在 V1 已种入 `1.00`，V6 以 `INSERT IGNORE` 兜底，不覆盖线上已调整的阈值；
+3. 不新增任何项目 / 预算 / 费用 / 结算种子记录。
+
+#### 15.3.3 项目状态机扩展
+
+项目状态全集（`project.status`）：
+
+| 状态 | 来源 | 说明 |
+| --- | --- | --- |
+| 未立项 | 原有 | 不可录预算 |
+| 立项中 | 原有 | 不可录预算 |
+| 立项完成 | 原有 | 可录预算（rank ≥ 立项完成） |
+| 开发中 | 原有 | 可录预算 |
+| **进行中** | **迭代 4 新增** | 结算重开后的恢复状态；可录预算 / 调整（未锁定） |
+| 已结项 | 原有 | 可录预算 |
+| **待结算** | **迭代 4 新增** | 仅由「标记待结算」接口写入；预算与调整锁定 |
+| **已结算** | **迭代 4 新增** | 仅由「生成结算单」接口写入；预算与调整锁定 |
+
+```
+未立项 → 立项中 → 立项完成 → 开发中 → 进行中 → 已结项        （既有手动编辑路径，新增「进行中」可选）
+                                   │
+                  current_node=EWP 且 status ∈ {立项完成, 开发中, 进行中}
+                                   │  PMO/ADMIN「标记待结算」
+                                   ▼
+                                待结算（预算/调整/项目编辑锁定）
+                                   │  PMO/ADMIN「生成结算单」
+                                   ▼
+                                已结算（锁定持续）
+                                   │  PMO/ADMIN「重开结算」
+                                   ▼
+                                进行中（解除锁定，可调整）
+```
+
+| 动作 | 接口 | 允许角色 | 源状态 | 目标状态 | 锁效果 | 审计 action |
+| --- | --- | --- | --- | --- | --- | --- |
+| 手动编辑项目状态 | `PUT /api/projects/{projectId}`（既有） | ADMIN, PMO | 任意非锁定态 | `未立项/立项中/立项完成/开发中/进行中/已结项`（不通过该接口写 待结算/已结算） | 无 | 既有项目审计（无新增） |
+| 标记待结算 | `POST /api/projects/{projectId}/mark-pending-settlement`（#46） | ADMIN, PMO | 立项完成 / 开发中 / 进行中 且 `current_node=EWP` | 待结算 | 进入锁定 | `SETTLEMENT_PENDING` |
+| 生成结算单 | `POST /api/projects/{projectId}/settlements`（#47） | ADMIN, PMO | 待结算 且 `current_node=EWP` | 已结算 | 持续锁定 | `SETTLEMENT_CREATE` |
+| 重开结算 | `POST /api/settlements/{settlementId}/reopen`（#50） | ADMIN, PMO | 已结算（当前生效结算单） | 进行中 | 解除锁定 | `SETTLEMENT_REOPEN` |
+
+- `DomainConstants.PROJECT_STATUS_ORDER` 扩展为 `未立项, 立项中, 立项完成, 开发中, 进行中, 已结项, 待结算, 已结算`（所有 rank ≥ 立项完成 的状态仍满足预算录入的资格判断，锁定态由 `SETTLEMENT_LOCKED` 拦截）；
+- 项目表单单据编辑使用 `PROJECT_EDITABLE_STATUSES = [未立项, 立项中, 立项完成, 开发中, 进行中, 已结项]`，`待结算 / 已结算` 仅能由结算接口写入；通过 `PUT /api/projects/{id}` 将状态手动写成 `待结算 / 已结算` → 400 `VALIDATION_ERROR`；
+- 项目处于 `待结算 / 已结算` 时，`PUT /api/projects/{id}` 返回 409 `SETTLEMENT_LOCKED`（冻结项目主数据，避免绕过节点 / 状态约束）。
+
+#### 15.3.4 配置项
+
+| config_key | config_value | description | 迭代 4 读取规则 |
+| --- | --- | --- | --- |
+| report.execution_rate_threshold | 1.00 | 执行率预警阈值（迭代4生效） | `AppConfigService.executionRateThreshold()`：读取 `app_config`，`trim` 后解析为 `BigDecimal`；缺失、非数字或 ≤ 0 回退 `1.00`；每次请求实时读取，不缓存 |
+
+既有配置项 `balance.hard_block_enabled=false`、`adjust.subject_transfer_cap_ratio=0.20` 保持不变。
+
+### 15.4 业务规则与校验
+
+| 规则 | 实现要点 | 错误码 / 提示 |
+| --- | --- | --- |
+| BR-05-1 四维筛选可组合 | 筛选参数 `projectId / subjectCode / phase / month` 可任意组合（AND）；行粒度 = 项目 × 科目；`phase / month` 仅筛选计入「预算额」的基线切片（`phase`/`month` 精确匹配）；调整累计、占用、已发生为科目级全量（数据模型无阶段 / 月份字段，不拆分）；未传 `phase / month` 时与迭代 3 余额口径完全一致 | 400 `VALIDATION_ERROR`（阶段不在 4 阶段 / 月份非 `yyyy-MM`）；404 `PROJECT_NOT_FOUND` / `SUBJECT_NOT_FOUND` |
+| BR-05-2 执行率超阈值高亮 | `executionRate = incurred / adjustedBudget`（4 位小数 `HALF_UP`；`adjustedBudget ≤ 0` 时 `null`）；`highlight = (adjustedBudget > 0 && executionRate > threshold) || (adjustedBudget ≤ 0 && incurred > 0)`；页面超阈值行警告色 `#E6A23C`；接口返回 `highlight / threshold` | — |
+| BR-05-3 Excel 字段与页面一致 | POI 生成 `.xlsx`，列与页面表格完全一致（12 列），金额 `#,##0.00`（两位小数千分位），执行率 `0.00%`（两位小数百分比），超阈值行填充 `#E6A23C` + 超支标记「是」；含合计行与超支科目数 | — |
+| BR-05-4 EWP + 待结算触发结算单 | 仅 `current_node=EWP` 可标记待结算；仅 `status=待结算` 可生成结算单；结算单字段：预算总额 / 调整累计 / 实际发生 / 结余 = 调整后预算 − 实际发生（可为负）/ 各科目明细（全部 14 科目） | 409 `EWP_REQUIRED`「仅当前节点为 EWP 的项目可标记待结算」；409 `INVALID_STATUS_TRANSITION` |
+| BR-05-5 结算后锁定与重开 | 项目 `status IN ('待结算','已结算')` 时：预算版本写接口（#11~#16）与调整写接口（#22~#25）以及项目编辑（#6）返回 409 `SETTLEMENT_LOCKED`「项目已锁定结算，需先重开结算」；重开结算置 `project.status='进行中'` 并写 `audit_log`（`SETTLEMENT_REOPEN`）；读接口不受影响 | 409 `SETTLEMENT_LOCKED`；409 `INVALID_STATUS_TRANSITION`；409 `SETTLEMENT_NOT_ACTIVE`「仅当前生效结算单可重开」 |
+| 超支科目数 | 返回结果 `items` 中 `highlight=true` 的不重复科目数（同一科目跨项目按项目行计数时按行计数；行粒度为项目×科目，即 `items` 中 `highlight=true` 的行数）；页面汇总卡片与 Excel 汇总行同值 | — |
+| 报表行包含规则 | 仅返回存在数据的「项目 × 科目」组合：所选范围内存在有效版本基线行（含阶段 / 月份筛选后的切片）或已批准调整或占用 / 已发生 > 0 的记录；无任何数据的组合不返回；结果按 `projectId ASC, subjectCode ASC` 排序；无结果返回空数组 + 全 0 汇总 | — |
+| 结算单只读 | 不提供 `PUT / PATCH / DELETE /api/settlements*`；页面无编辑 / 删除入口；重开只变更项目状态并写审计，不修改 `settlement` 行 | 未映射方法 405 `METHOD_NOT_ALLOWED` |
+| 结算生成幂等 / 并发 | 标记待结算、生成结算单、重开结算均在事务内对项目行 `SELECT ... FOR UPDATE` 加悲观写锁并锁内重读状态；并发生成第二笔读到 `已结算` → 409 `INVALID_STATUS_TRANSITION`；同一项目不会重复生成生效结算单 | 409 `INVALID_STATUS_TRANSITION` |
+| 结算汇总口径 | 预算总额 = 有效版本公司承担基线全量合计（所有科目）；调整累计 = 已批准 delta 合计；实际发生 = `已支付核销` 合计；结余 = 预算总额 + 调整累计 − 实际发生；无有效版本时预算额 / 调整后预算按 0 计算；占用仅作明细补充展示，不扣减结余 | — |
+| 重开条件 | 仅 `project.status='已结算'` 且 `settlementId` 为该项目最新结算单时可重开；重开 `remark` 可选（0–500 字），写入审计 detail；重开后项目状态 `进行中`，预算 / 调整 / 项目编辑恢复可用 | 404 `SETTLEMENT_NOT_FOUND` / `PROJECT_NOT_FOUND`；409 `SETTLEMENT_NOT_ACTIVE` / `INVALID_STATUS_TRANSITION`；400 `VALIDATION_ERROR` |
+| 标记待结算条件 | 项目存在；`current_node='EWP'`（否则 409 `EWP_REQUIRED`）；`status IN ('立项完成','开发中','进行中')`（否则 409 `INVALID_STATUS_TRANSITION`，含已待结算 / 已结算重复标记） | 404 `PROJECT_NOT_FOUND`；409 `EWP_REQUIRED` / `INVALID_STATUS_TRANSITION` |
+| 角色权限 | 报表查询 / 导出：全部登录角色；结算全部接口与结算页：ADMIN、PMO；其他角色 403 | 403 `FORBIDDEN` |
+| 金额与格式 | 报表 / 结算金额两位小数 `HALF_UP`；执行率 4 位小数；Excel 千分位两位小数；金额为负时页面红色显示 | — |
+
+补充说明：
+
+- **锁定范围**：`settlement` 锁定针对 `project.status`；预算版本接口按版本所属项目校验、调整接口按记录所属项目校验（调剂按组内任一组员所属项目）。费用申请接口（#32~#40）不在结算锁定范围（工单范围仅要求「预算与调整接口返回 409」，便于结算后仍可处理在途费用；该取舍记录于 15.13 假设）；余额、对账、报表、审计、结算读接口均不受锁定影响；
+- **阶段 / 月份筛选语义**：`phase` 与 `month` 仅过滤基线金额，不拆分调整与费用（`budget_adjustment`、`expense_request` 无阶段 / 月份列）；页面筛选区与接口文档均明确提示「阶段 / 月份仅作用于预算基线」；
+- **高亮与阈值**：阈值实时读取 `app_config`，修改后下次报表查询 / 导出立即生效；默认阈值 `1.00` 即执行率 > 100% 高亮；调整后预算为 0 且已发生 > 0 视为超支高亮；`executionRate` 为 `null` 时页面显示「—」；
+- **结算时点快照**：`detail_json` 与汇总金额在生成结算单时一次写入；后续重开并发生新费用 / 调整不会改变历史结算单内容；再次生成产生新结算单；
+- **同项目多结算单**：重开后再次结算生成新 `settlement_id`；列表按 `created_at DESC, settlement_id DESC` 排序，`effective=true` 仅最新一条且项目状态为 `已结算`。
+
+### 15.5 API 设计
+
+#### 15.5.1 通用约定
+
+沿用 5.1：Base URL `/api`、JWT 认证、分页 `{items,total,page,size}`、错误结构 `{code,message}`、金额 number 两位小数、时间 ISO-8601。所有接口均需登录；未授权角色 403。导出接口返回 `.xlsx` 二进制流。
+
+#### 15.5.2 接口清单
+
+**既有接口行为增量（路径不变）**：
+
+| # | 方法 | 路径 | 增量说明 |
+| --- | --- | --- | --- |
+| 5 / 6 | POST / PUT | `/api/projects`、`/api/projects/{projectId}` | 状态枚举扩展 `进行中`（可手动编辑）；`待结算 / 已结算` 不允许手动写入（400）；锁定态 `PUT` 返回 409 `SETTLEMENT_LOCKED` |
+| 11~16 | POST / PUT / POST / POST / POST | `/api/projects/{projectId}/budget-versions`、`/api/budget-versions/{id}/lines`、`/submit`、`/approve`、`/return` | 项目处于 `待结算 / 已结算` 时返回 409 `SETTLEMENT_LOCKED`「项目已锁定结算，需先重开结算」 |
+| 22~25 | POST | `/api/budget-adjustments`、`/api/budget-adjustments/{adjustId}/submit`、`/approve`、`/reject` | 项目处于 `待结算 / 已结算` 时返回 409 `SETTLEMENT_LOCKED`「项目已锁定结算，需先重开结算」 |
+
+**新增接口（#43 起）**：
+
+| # | 方法 | 路径 | 说明 | 允许角色 |
+| --- | --- | --- | --- | --- |
+| 43 | GET | `/api/reports/budget-execution` | 四维预算执行报表（筛选 + 指标 + 高亮 + 超支科目数） | 所有登录角色 |
+| 44 | GET | `/api/reports/budget-execution/export` | 导出报表 `.xlsx`（字段与页面一致） | 所有登录角色 |
+| 45 | GET | `/api/settlements/ewp-projects` | EWP 项目列表（含当前状态与最新结算单摘要） | ADMIN, PMO |
+| 46 | POST | `/api/projects/{projectId}/mark-pending-settlement` | 标记项目待结算（要求 `current_node=EWP`，进入预算锁定） | ADMIN, PMO |
+| 47 | POST | `/api/projects/{projectId}/settlements` | 生成结算单（要求 `status=待结算`；冻结汇总 → 已结算） | ADMIN, PMO |
+| 48 | GET | `/api/settlements` | 结算单分页列表（可按项目筛选） | ADMIN, PMO |
+| 49 | GET | `/api/settlements/{settlementId}` | 结算单只读详情（含各科目明细） | ADMIN, PMO |
+| 50 | POST | `/api/settlements/{settlementId}/reopen` | 重开结算（恢复 `status=进行中` 并留痕） | ADMIN, PMO |
+
+> 无结算单更新 / 删除接口：`PUT / PATCH / DELETE /api/settlements/{id}` 未映射 → 405 `METHOD_NOT_ALLOWED`。
+
+#### 15.5.3 接口详述
+
+##### 43. GET /api/reports/budget-execution
+
+查询参数（均可选，组合为 AND）：
+
+| 参数 | 说明 |
+| --- | --- |
+| projectId | 项目编号（精确匹配）；传入不存在的项目 → 404 `PROJECT_NOT_FOUND` |
+| subjectCode | 科目编码（精确匹配）；传入不存在的科目 → 404 `SUBJECT_NOT_FOUND` |
+| phase | 阶段：`KO-TR4` / `TR4-T0` / `T0-TR5` / `TR5-维护`（仅作用于预算基线切片）；非法 → 400 `VALIDATION_ERROR` |
+| month | 月份 `yyyy-MM`（仅作用于预算基线切片）；非法格式 → 400 `VALIDATION_ERROR` |
+
+口径与行为：
+
+1. 读取 `threshold = AppConfigService.executionRateThreshold()`（默认 `1.00`）；
+2. 按筛选条件取有效版本公司承担基线：`budgetAmount` = 所选阶段 / 月份切片内基线合计（未传阶段 / 月份则为全部阶段 × 月份）；若项目无有效版本则 `budgetAmount=0`；
+3. `adjustmentTotal` = 同项目 + 科目 `status='已批准'` 的 `delta` 合计（不按阶段 / 月份拆分）；`adjustedBudget = budgetAmount + adjustmentTotal`；
+4. `occupied` = 提交待审 + 审批通过占用；`incurred` = 已支付核销（科目级全量，不按阶段 / 月份拆分）；`available = adjustedBudget − occupied − incurred`；
+5. `executionRate`：`adjustedBudget > 0` 时 `incurred ÷ adjustedBudget`，保留 4 位小数 `HALF_UP`；否则 `null`；
+6. `highlight = (adjustedBudget > 0 && executionRate > threshold) || (adjustedBudget ≤ 0 && incurred > 0)`；
+7. 行包含规则与排序见 15.4；`summary.overBudgetSubjectCount` = `items` 中 `highlight=true` 的行数；汇总金额为 `items` 各数值列求和（`availableTotal = adjustedBudgetTotal − occupiedTotal − incurredTotal`）；
+8. 每次请求实时聚合，无缓存。
+
+响应 200（示例 1：AC-05-1 筛选 `projectId=R27001&subjectCode=SAMPLE`，基线 ¥100,000、占用 ¥30,000、已发生 ¥20,000）：
+
+```json
+{
+  "filters": {
+    "projectId": "R27001",
+    "subjectCode": "SAMPLE",
+    "phase": null,
+    "month": null
+  },
+  "threshold": 1.00,
+  "summary": {
+    "budgetTotal": 100000.00,
+    "adjustmentTotal": 0.00,
+    "adjustedBudgetTotal": 100000.00,
+    "occupiedTotal": 30000.00,
+    "incurredTotal": 20000.00,
+    "availableTotal": 50000.00,
+    "overBudgetSubjectCount": 0
+  },
+  "items": [
+    {
+      "projectId": "R27001",
+      "projectName": "R27001 智能终端研发项目",
+      "subjectCode": "SAMPLE",
+      "subjectName": "样机",
+      "budgetAmount": 100000.00,
+      "adjustmentTotal": 0.00,
+      "adjustedBudget": 100000.00,
+      "occupied": 30000.00,
+      "incurred": 20000.00,
+      "available": 50000.00,
+      "executionRate": 0.2000,
+      "highlight": false
+    }
+  ]
+}
+```
+
+响应 200（示例 2：AC-05-3 手板 `TOOL_PROTO` 基线 ¥10,000、核销 ¥12,000 → 执行率 120% 高亮）：
+
+```json
+{
+  "filters": {
+    "projectId": "R27001",
+    "subjectCode": "TOOL_PROTO",
+    "phase": null,
+    "month": null
+  },
+  "threshold": 1.00,
+  "summary": {
+    "budgetTotal": 10000.00,
+    "adjustmentTotal": 0.00,
+    "adjustedBudgetTotal": 10000.00,
+    "occupiedTotal": 0.00,
+    "incurredTotal": 12000.00,
+    "availableTotal": -2000.00,
+    "overBudgetSubjectCount": 1
+  },
+  "items": [
+    {
+      "projectId": "R27001",
+      "projectName": "R27001 智能终端研发项目",
+      "subjectCode": "TOOL_PROTO",
+      "subjectName": "手板",
+      "budgetAmount": 10000.00,
+      "adjustmentTotal": 0.00,
+      "adjustedBudget": 10000.00,
+      "occupied": 0.00,
+      "incurred": 12000.00,
+      "available": -2000.00,
+      "executionRate": 1.2000,
+      "highlight": true
+    }
+  ]
+}
+```
+
+错误：400 `VALIDATION_ERROR`（phase / month 非法）；404 `PROJECT_NOT_FOUND` / `SUBJECT_NOT_FOUND`；403 `FORBIDDEN`（未登录 401）。
+
+##### 44. GET /api/reports/budget-execution/export
+
+查询参数与响应口径同 #43。响应：
+
+- HTTP 200；`Content-Type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet`；
+- `Content-Disposition: attachment; filename="budget-execution-report-yyyyMMdd-HHmmss.xlsx"`；
+- 工作簿：Sheet 名「预算执行报表」；
+- 第 1 行大标题「研发项目预算执行报表」；第 2 行筛选条件与阈值说明（项目 / 科目 / 阶段 / 月份 / 执行率阈值）；第 3 行表头，列固定为：
+
+| 列 | 表头（与页面表格一致） | 格式 |
+| --- | --- | --- |
+| A | 项目编号 | 文本 |
+| B | 项目名称 | 文本 |
+| C | 科目编码 | 文本 |
+| D | 科目名称 | 文本 |
+| E | 预算额 | `#,##0.00` |
+| F | 调整累计 | `#,##0.00` |
+| G | 调整后预算 | `#,##0.00` |
+| H | 占用 | `#,##0.00` |
+| I | 已发生 | `#,##0.00` |
+| J | 可用余额 | `#,##0.00` |
+| K | 执行率 | 数值 ratio + `0.00%`；`null` 显示 `—` |
+| L | 超支标记 | `是` / `否`（`highlight`） |
+
+- 明细行按 #43 的 `items` 顺序逐行写入；`highlight=true` 行整行填充警告色 `#E6A23C`；
+- 明细下方汇总行：`合计`（E~J 各列求和）、`超支科目数`（L 列位置显示数量）、`执行率阈值`（K 列位置显示阈值，如 `1.00`）；
+- 金额列均为数值单元格（非文本），确保 Excel 可继续计算；导出内容与同一筛选条件下的页面查询结果一致。
+
+错误：同 #43；未登录 401，无角色限制。
+
+##### 45. GET /api/settlements/ewp-projects
+
+用途：结算页「EWP 项目列表」数据源。
+
+响应 200：
+
+```json
+{
+  "items": [
+    {
+      "projectId": "R27001",
+      "projectName": "R27001 智能终端研发项目",
+      "currentNode": "EWP",
+      "status": "已结算",
+      "latestSettlementId": 1,
+      "latestSettlementAt": "2026-12-15T11:00:00",
+      "latestBalance": 40000.00
+    }
+  ]
+}
+```
+
+规则：
+
+- 包含 `current_node='EWP'` 或 `status IN ('待结算','已结算')` 的项目，按 `project_id ASC` 排序；
+- `latestSettlementId / latestSettlementAt / latestBalance` 取该项目最新结算单（无则 `null`）；
+- 页面按 `status` 显示可执行操作：`立项完成/开发中/进行中` 且 `currentNode=EWP` → 「标记待结算」；`待结算` → 「生成结算单」；`已结算` → 「查看明细 / 重开结算」；
+- 权限：ADMIN、PMO；其他角色 403 `FORBIDDEN`。
+
+##### 46. POST /api/projects/{projectId}/mark-pending-settlement
+
+无请求体（或空 JSON）。行为（事务）：
+
+1. 校验角色 ADMIN / PMO；
+2. 对项目行加悲观写锁并重读（`SELECT ... FOR UPDATE`）；项目不存在 → 404 `PROJECT_NOT_FOUND`；
+3. 校验 `current_node = 'EWP'`，否则 409 `EWP_REQUIRED`「仅当前节点为 EWP 的项目可标记待结算」；
+4. 校验 `status ∈ {立项完成, 开发中, 进行中}`，否则 409 `INVALID_STATUS_TRANSITION`「仅进行中的项目可标记待结算」（已待结算 / 已结算重复标记同此错误）；
+5. 置 `project.status = '待结算'`、`updated_at = now()`；
+6. 写 `audit_log`：`action=SETTLEMENT_PENDING`、`entity_type=PROJECT`、`entity_id=projectId`，detail 含 `projectId, fromStatus, toStatus=待结算, currentNode=EWP`；
+7. 提交事务，返回 200 `ProjectDto`（既有项目 DTO，`status=待结算`）。
+
+错误：403 `FORBIDDEN`；404 `PROJECT_NOT_FOUND`；409 `EWP_REQUIRED` / `INVALID_STATUS_TRANSITION`。
+
+##### 47. POST /api/projects/{projectId}/settlements
+
+无请求体。行为（事务）：
+
+1. 校验角色 ADMIN / PMO；
+2. 对项目行加悲观写锁并重读；项目不存在 → 404 `PROJECT_NOT_FOUND`；
+3. 校验 `status = '待结算'`，否则 409 `INVALID_STATUS_TRANSITION`「仅待结算项目可生成结算单」（已结算重复生成同此错误）；校验 `current_node = 'EWP'`，否则 409 `EWP_REQUIRED`；
+4. 汇总：
+   - `budget_total` = 有效版本（最大 version 且 已批准 / 已冻结）公司承担基线全量合计；无有效版本按 `0.00`；
+   - `adjustment_total` = 该项目 `status='已批准'` 的 `budget_adjustment.delta` 合计；
+   - `actual_total` = 该项目 `status='已支付核销'` 的 `expense_request.amount` 合计；
+   - `balance = budget_total + adjustment_total − actual_total`（可为负）；
+   - `detail_json` = 全部科目（14 个）明细数组（字段见 15.3.1；各科目 `budgetAmount / adjustmentTotal / adjustedBudget / occupied / actualTotal / balance`）；
+   - 全部金额两位小数 `HALF_UP`；
+5. 插入 `settlement`（`created_by = 当前登录用户`、`created_at = now()`）；
+6. 置 `project.status = '已结算'`、`updated_at = now()`；
+7. 写 `audit_log`：`SETTLEMENT_CREATE`，`entity_type=SETTLEMENT`，`entity_id=String.valueOf(settlementId)`，detail 含 `settlementId, projectId, budgetTotal, adjustmentTotal, actualTotal, balance, fromStatus=待结算, toStatus=已结算`；
+8. 返回 201 `SettlementDetailDto`。
+
+响应 201 示例（R27001：预算总额 ¥100,000、调整累计 ¥10,000、实际发生 ¥60,000 → 结余 ¥50,000）：
+
+```json
+{
+  "settlementId": 1,
+  "projectId": "R27001",
+  "projectName": "R27001 智能终端研发项目",
+  "budgetTotal": 100000.00,
+  "adjustmentTotal": 10000.00,
+  "adjustedBudgetTotal": 110000.00,
+  "actualTotal": 60000.00,
+  "balance": 50000.00,
+  "createdBy": "pmo",
+  "createdAt": "2026-12-15T11:00:00",
+  "projectStatus": "已结算",
+  "effective": true,
+  "details": [
+    {
+      "subjectCode": "SAMPLE",
+      "subjectName": "样机",
+      "budgetAmount": 100000.00,
+      "adjustmentTotal": 10000.00,
+      "adjustedBudget": 110000.00,
+      "occupied": 10000.00,
+      "actualTotal": 60000.00,
+      "balance": 50000.00
+    }
+  ]
+}
+```
+
+> 示例中 `details` 仅展示一条，实际返回全部 14 个科目；`adjustedBudgetTotal = budgetTotal + adjustmentTotal`（派生字段，不落库）。
+
+错误：403 `FORBIDDEN`；404 `PROJECT_NOT_FOUND`；409 `INVALID_STATUS_TRANSITION` / `EWP_REQUIRED`。
+
+##### 48. GET /api/settlements
+
+查询参数：
+
+| 参数 | 说明 |
+| --- | --- |
+| projectId | 项目编号（可选，精确匹配） |
+| page / size | 分页，默认 1 / 10，最大 100 |
+
+排序：`created_at DESC, settlement_id DESC`。响应 200：`PageResult`，`items` 为 `SettlementSummaryDto`（字段同 #49 响应但无 `details`）：
+
+```json
+{
+  "items": [
+    {
+      "settlementId": 1,
+      "projectId": "R27001",
+      "projectName": "R27001 智能终端研发项目",
+      "budgetTotal": 100000.00,
+      "adjustmentTotal": 10000.00,
+      "adjustedBudgetTotal": 110000.00,
+      "actualTotal": 60000.00,
+      "balance": 50000.00,
+      "createdBy": "pmo",
+      "createdAt": "2026-12-15T11:00:00",
+      "projectStatus": "已结算",
+      "effective": true
+    }
+  ],
+  "total": 1,
+  "page": 1,
+  "size": 10
+}
+```
+
+规则：`projectStatus` 取当前项目状态；`effective = (project.status == '已结算' && settlementId == 该项目最新 settlement_id)`；错误：400 `VALIDATION_ERROR`；403 `FORBIDDEN`。
+
+##### 49. GET /api/settlements/{settlementId}
+
+响应 200：`SettlementDetailDto`（结构同 #47 响应，增加 `details[]`，由 `detail_json` 解析返回）。只读。
+
+错误：403 `FORBIDDEN`；404 `SETTLEMENT_NOT_FOUND`「结算单不存在」。
+
+##### 50. POST /api/settlements/{settlementId}/reopen
+
+请求（可选）：
+
+```json
+{ "remark": "因补充预算需重新调整，重开结算" }
+```
+
+字段校验：`remark` 可选，0–500 字（超长 400 `VALIDATION_ERROR`）。
+
+行为（事务）：
+
+1. 校验角色 ADMIN / PMO；
+2. 加载结算单，不存在 → 404 `SETTLEMENT_NOT_FOUND`；
+3. 对结算单所属项目行加悲观写锁并重读；项目状态必须为 `已结算`，否则 409 `INVALID_STATUS_TRANSITION`「仅已结算项目可重开结算」；
+4. 校验该结算单为项目最新结算单（`settlement_id == max(settlement_id)`），否则 409 `SETTLEMENT_NOT_ACTIVE`「仅当前生效结算单可重开」；
+5. 置 `project.status = '进行中'`、`updated_at = now()`（不修改 `settlement` 行）；
+6. 写 `audit_log`：`action=SETTLEMENT_REOPEN`，`entity_type=SETTLEMENT`，`entity_id=String.valueOf(settlementId)`，detail 含 `settlementId, projectId, fromStatus=已结算, toStatus=进行中, remark, budgetTotal, adjustmentTotal, actualTotal, balance`；
+7. 提交事务，返回 200 `SettlementDetailDto`（`projectStatus="进行中"`、`effective=false`）。
+
+响应 200 示例（节选）：
+
+```json
+{
+  "settlementId": 1,
+  "projectId": "R27001",
+  "projectName": "R27001 智能终端研发项目",
+  "budgetTotal": 100000.00,
+  "adjustmentTotal": 10000.00,
+  "adjustedBudgetTotal": 110000.00,
+  "actualTotal": 60000.00,
+  "balance": 50000.00,
+  "createdBy": "pmo",
+  "createdAt": "2026-12-15T11:00:00",
+  "projectStatus": "进行中",
+  "effective": false,
+  "details": []
+}
+```
+
+错误：400 `VALIDATION_ERROR`；403 `FORBIDDEN`；404 `SETTLEMENT_NOT_FOUND` / `PROJECT_NOT_FOUND`；409 `INVALID_STATUS_TRANSITION` / `SETTLEMENT_NOT_ACTIVE`。
+
+### 15.6 审计设计
+
+- 复用 `AuditService.log(action, entityType, entityId, operator, detail)`；结算状态变更与 `audit_log` 写入同一事务，保证有变更必有审计；
+- `operator = 当前登录用户`，`ip` 由既有 `AuditService` 解析；detail 不写令牌 / 密码等敏感信息；
+- 重开结算留痕在 `audit_log` 可检索（`action='SETTLEMENT_REOPEN'`），AC-05-5 通过 `audit_log` 查询或审计页数据验证。
+
+| 动作 | action | entity_type | entity_id | detail_json 关键字段 |
+| --- | --- | --- | --- | --- |
+| 标记待结算 | `SETTLEMENT_PENDING` | PROJECT | projectId | projectId, fromStatus, toStatus=待结算, currentNode=EWP |
+| 生成结算单 | `SETTLEMENT_CREATE` | SETTLEMENT | settlementId | settlementId, projectId, budgetTotal, adjustmentTotal, actualTotal, balance, fromStatus=待结算, toStatus=已结算 |
+| 重开结算 | `SETTLEMENT_REOPEN` | SETTLEMENT | settlementId | settlementId, projectId, fromStatus=已结算, toStatus=进行中, remark, budgetTotal, adjustmentTotal, actualTotal, balance |
+
+演示 / 验证 SQL：
+
+```sql
+SELECT id, action, entity_type, entity_id, operator, detail_json, created_at
+FROM audit_log WHERE action IN ('SETTLEMENT_PENDING','SETTLEMENT_CREATE','SETTLEMENT_REOPEN')
+ORDER BY id DESC;
+```
+
+> 既有「审计检索」页面（13.6）继续以调整记录为主体，本轮不改造其界面；结算审计记录可在 `audit_log` 按 action 查询。报表导出为只读操作，不强制写审计。
+
+### 15.7 前端页面与路由
+
+#### 15.7.1 路由表增量
+
+| 路径 | 组件 | 菜单 | 允许角色 |
+| --- | --- | --- | --- |
+| `/reports/execution` | `BudgetExecutionReportView.vue` | 执行报表 | 全部登录角色（ADMIN、FINANCE、FIN_LEAD、APPLICANT、PM、PMO、AUDITOR） |
+| `/settlements` | `SettlementView.vue` | EWP 结算 | ADMIN、PMO |
+
+守卫沿用现有规则：`meta.roles` 不含当前角色 → `/403`；未登录 → `/login`。
+
+`MainLayout.vue` 的 `activeMenu` 增量映射：`/reports*` → `/reports/execution`；`/settlements*` → `/settlements`。菜单顺序：在「费用审批」之后追加「执行报表」（全部角色）、「EWP 结算」（ADMIN、PMO），按角色显隐；其余既有菜单不变。
+
+#### 15.7.2 角色矩阵增量
+
+| 功能 / 菜单 | ADMIN | FINANCE | FIN_LEAD | APPLICANT | PM | PMO | AUDITOR |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 执行报表（筛选 / 查看 / 导出 Excel） | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| EWP 项目列表 / 结算单列表 / 明细查看 | ✓ | — | — | — | — | ✓ | — |
+| 标记待结算 / 生成结算单 / 重开结算 | ✓ | — | — | — | — | ✓ | — |
+| 项目管理 · 编辑（含设置 current_node=EWP、状态 进行中） | ✓ | — | — | — | — | ✓ | — |
+| 预算 / 调整写操作（非锁定态） | 既有权限不变 | 既有权限不变 | 既有权限不变 | 既有权限不变 | 既有权限不变 | 既有权限不变 | 无权 |
+
+> 结算相关接口与页面仅 ADMIN、PMO 可用；其他角色菜单不显示、直接访问路由跳 `/403`、调用接口返回 403。结算页按钮按项目状态动态显示，AUDITOR 等无任何入口。
+
+#### 15.7.3 页面与组件说明
+
+**执行报表页 `BudgetExecutionReportView.vue`（`/reports/execution`，全部登录角色）**：
+
+- 筛选区（单行 / 响应式换行）：项目下拉（全部项目 + 可清空，默认全部）、科目下拉（14 个启用 / 全部科目，可清空）、阶段下拉（全部阶段 + `KO-TR4 / TR4-T0 / T0-TR5 / TR5-维护`）、月份选择（`el-date-picker type="month"`，`value-format="YYYY-MM"`，可清空）；按钮「查询」「重置」「导出 Excel」；筛选说明文字「阶段 / 月份仅作用于预算基线」；显示当前阈值「执行率 > {threshold} 高亮」（来自报表响应）；
+- 汇总卡片（#43 `summary`）：预算额合计、调整后预算合计、占用合计、已发生合计、可用余额合计、**超支科目数**（超过阈值高亮科目数，数字警告色 `#E6A23C` 突出）；
+- 指标表（`el-table`，列与 Excel 完全一致）：项目编号、项目名称、科目编码、科目名称、预算额、调整累计、调整后预算、占用、已发生、可用余额、执行率、超支标记；金额右对齐 `formatAmount`（两位小数千分位），可用余额 < 0 红色 `#F56C6C`；执行率显示 `formatRate`（如 `120.00%`，`null` 显示 `—`）；超支标记列 `el-tag` 警告色显示「超支」；
+- 行高亮：`:row-class-name` 在 `row.highlight === true` 时返回 `row-over-budget`，CSS 使用警告色 `#E6A23C`（如 `border-left: 3px solid #E6A23C; background: rgba(230, 162, 60, 0.12);` 并配合 `--el-table-tr-bg-color` 覆盖），整行醒目但不遮挡文字；
+- 导出 Excel：调用 #44（与当前筛选条件一致，`responseType: 'blob'`），从 `Content-Disposition` 解析文件名下载；成功 Message「导出成功」（2 秒），失败 ElMessage 4 秒展示后端 message；导出期间按钮 loading 防重复点击；
+- 状态：加载骨架 / loading，空态「暂无报表数据」，接口失败展示错误并允许重试；查询参数校验由前端（月份 / 阶段下拉约束）与后端共同保证；
+- 页面切换筛选后点击查询再刷新数据（或下拉变化可选即时查询，设计为点「查询」触发，避免误触）。
+
+**EWP 结算页 `SettlementView.vue`（`/settlements`，仅 ADMIN、PMO）**：
+
+- 区块一「EWP 项目」表格（`GET /api/settlements/ewp-projects`）：列：项目编号、项目名称、当前节点、项目状态（`el-tag`：进行中 primary、待结算 warning、已结算 success）、最新结算单号、最新结余、操作；
+  - 状态为 `立项完成 / 开发中 / 进行中` 且 `currentNode=EWP`：显示「标记待结算」按钮 → `ElMessageBox.confirm`（提示：标记后预算与调整将被冻结，需先重开结算才能恢复）→ `POST /api/projects/{id}/mark-pending-settlement` → 成功 Message「已标记待结算」并刷新项目列表；
+  - 状态为 `待结算`：显示「生成结算单」按钮 → 确认弹窗 → `POST /api/projects/{id}/settlements` → 成功后打开 `SettlementDetailDrawer` 展示生成的结算单，并刷新项目列表与结算单记录；
+  - 状态为 `已结算`：显示「查看明细」（打开最新结算单 Drawer）与「重开结算」按钮 → 弹窗（可填写重开说明，0–500 字）→ `POST /api/settlements/{id}/reopen` → 成功 Message「已重开结算，项目状态恢复为进行中」并刷新；
+  - 非 `EWP` 项目不在列表；空态「暂无 EWP 项目」，提示先在项目管理将项目当前节点设为 EWP；
+- 区块二「结算单记录」表格（`GET /api/settlements`，支持项目筛选 / 分页 10/20/50）：列：结算单号、项目、预算总额、调整累计、实际发生、结余（负数红色标「超支 ¥X」）、生成人、生成时间、生效状态（生效中 / 历史 / 已重开）、操作「查看明细」；结算单只读，无编辑 / 删除按钮；
+- `SettlementDetailDrawer.vue`（宽 720 / 60%）：标题「结算单明细 · #{settlementId}」；顶部只读信息：项目、结算单号、预算总额、调整累计、调整后预算、实际发生、结余（负数红色并标注「超支」）、生成人、生成时间、项目当前状态；下方表格列：科目编码、科目名称、预算额、调整累计、调整后预算、占用、实际发生、结余（全部 14 行，底部合计行）；Drawer 底部当 `projectStatus='已结算'` 且 `effective=true` 时显示「重开结算」按钮（触发同上重开弹窗）；
+- 全部操作成功 Message 2 秒、失败 4 秒并展示后端 message（如 409「项目已锁定结算，需先重开结算」）；操作后刷新数据；权限不足由路由守卫与后端双重保证。
+
+**项目表单 `ProjectFormView.vue` 增量**：
+
+- 项目状态下拉选项扩展为 `未立项 / 立项中 / 立项完成 / 开发中 / 进行中 / 已结项`；既有项目状态为 `待结算 / 已结算` 时状态字段只读展示当前状态并提示「项目处于结算状态，请到 EWP 结算页重开结算后修改」，保存时请求仍携带当前状态（后端锁定态返回 409 并提示需先重开）；
+- 其余字段（项目等级、客户等级、当前节点含 `EWP`、里程碑日期）保持不变。
+
+**工具 `utils/format.js` 增量**：
+
+- `PROJECT_STATUS_TYPES` 增加 `进行中: 'primary'`、`待结算: 'warning'`、`已结算: 'success'`；
+- `formatRate(rate)`：`rate == null || Number.isNaN(Number(rate))` 返回 `'—'`，否则 `${(Number(rate) * 100).toFixed(2)}%`。
+
+#### 15.7.4 页面线框（沿用 220px 菜单 / 56px 顶栏 / Element Plus 默认主题）
+
+```
+执行报表页（/reports/execution）
+┌ 顶部栏：执行报表 ───────────────────────────────────────────────────────────────┐
+├ 左侧菜单 220px ┬ 内容区 ────────────────────────────────────────────────────────┤
+│ 执行报表 ◀      │ 项目[全部项目 ▾] 科目[全部科目 ▾] 阶段[全部阶段 ▾] 月份[YYYY-MM] │
+│                 │ [查询] [重置] [导出 Excel]   执行率 > 1.00 高亮（阶段/月份仅作用于基线）│
+│                 │ ┌ 汇总卡片 ───────────────────────────────────────────────────┐ │
+│                 │ │预算额合计 调整后预算合计 占用合计 已发生合计 可用余额合计 超支科目数│ │
+│                 │ │ ¥...       ¥...          ¥...    ¥...       ¥...       1      │ │
+│                 │ └─────────────────────────────────────────────────────────────┘ │
+│                 │ 表格：项目编号|项目名称|科目编码|科目名称|预算额|调整累计|调整后预算|占用|已发生|可用余额|执行率|超支标记│
+│                 │ ⚠ 超阈值行整行警告色 #E6A23C 高亮，执行率红色/加粗，超支标记 [超支] │
+└─────────────────┴───────────────────────────────────────────────────────────────┘
+
+EWP 结算页（/settlements，仅 PMO/ADMIN）
+┌ 顶部栏：EWP 结算 ───────────────────────────────────────────────────────────────┐
+│ EWP 项目                                                                        │
+│ 项目编号 | 项目名称 | 当前节点 | 项目状态 | 最新结算单 | 最新结余 | 操作           │
+│ R27001   | ...     | EWP      | 待结算   | —         | —        | [生成结算单]    │
+│ R27001   | ...     | EWP      | 已结算   | #1        | ¥40,000  | [查看明细][重开结算]│
+│                                                                                 │
+│ 结算单记录                                         项目筛选[全部项目 ▾]             │
+│ 结算单号 | 项目 | 预算总额 | 调整累计 | 实际发生 | 结余 | 生成人 | 生成时间 | 状态 | 操作│
+│ #1       | R27001 | ¥100,000 | ¥10,000 | ¥60,000 | ¥50,000 | pmo | ... | 历史 | [查看明细]│
+└─────────────────────────────────────────────────────────────────────────────────┘
+
+结算单明细 Drawer（只读）
+┌ Drawer「结算单明细 · #1」───────────────────────────────────────────────────────┐
+│ 项目 R27001 · 已结算 · 预算总额 ¥100,000.00 · 调整累计 ¥10,000.00 · 实际发生 ¥60,000.00│
+│ 结余 ¥50,000.00 · 生成人 pmo · 生成时间 2026-12-15 11:00                          │
+│ 科目明细：科目编码 | 科目名称 | 预算额 | 调整累计 | 调整后预算 | 占用 | 实际发生 | 结余 │
+│  ...（全部 14 科目，底部合计行）                                                  │
+│ 底部（仅当前生效且已结算）：[重开结算]                                             │
+└─────────────────────────────────────────────────────────────────────────────────┘
+```
+
+交互与反馈沿用基线 12.6：成功 Message 2 秒、失败 4 秒并展示后端 message；金额两位小数千分位，负数红色；加载 / 空态 / 错误重试齐备。
+
+### 15.8 Docker Compose 启动方案
+
+`docker-compose.yml` 不变（mysql 33061→3306、backend 8081、frontend 8080，命名卷 `mysql-data`）。迭代 4 需重新构建 backend（Flyway 执行 `V6__settlement.sql`、新增报表 / 结算接口）与 frontend（新增报表 / 结算页面与路由）。种子账号沿用：`admin / admin123`；`finance`、`finlead`、`applicant`、`pm`、`pmo`、`auditor` 密码均为 `123456`。
+
+```bash
+# 首次或代码更新后
+docker compose up -d --build
+docker compose ps                         # mysql healthy、backend healthy、frontend up
+open http://localhost:8080                # pmo / 123456 进入 EWP 结算；任意账号进入执行报表
+
+# 确认迁移
+docker compose logs backend | grep -i flyway
+# 预期包含 "Migrating schema `rd_budget` to version 6 - settlement"
+
+# 直连确认表结构、索引、配置与项目状态
+mysql -h 127.0.0.1 -P 33061 -uroot -proot123 rd_budget \
+  -e "SHOW TABLES LIKE 'settlement'; SHOW INDEX FROM settlement; SELECT config_key, config_value FROM app_config WHERE config_key='report.execution_rate_threshold'; SELECT project_id, current_node, status FROM project;"
+```
+
+注意：
+
+- 旧库（已执行 V1~V5）启动后只执行 V6，不重跑历史迁移；全新库按 V1→V2→V3→V4→V5→V6 顺序执行；
+- 迁移日志描述由文件名 `V6__settlement.sql` 生成，为 `settlement`；
+- 前端镜像需重新构建以包含执行报表 / EWP 结算路由与页面；
+- 报表与结算均无需额外环境变量；执行率阈值通过 `app_config` 配置，可直接 SQL 修改或使用默认 `1.00`。
+
+### 15.9 种子数据
+
+- 账号（7）、科目（14）、演示项目（2）、基础配置全部沿用迭代 1（第 8 章），不新增账号与科目；迭代 2 / 迭代 3 的调整、费用数据仍由演示流程产生；
+- 配置 `report.execution_rate_threshold = 1.00` 由 V1 种入，V6 `INSERT IGNORE` 兜底，不覆盖既有值；
+- `settlement` **不预置任何记录**，结算数据由演示流程经页面 / 接口产生；演示时由 `pmo` 将 R27001 的 `current_node` 设为 `EWP` 并标记待结算（V6 不修改 R27001 种子节点，保持迭代 1~3 演示兼容）；
+- 不新增预算金额种子（BR-01-5）；
+- 性能造数脚本 `scripts/perf/seed-10000-expenses.sql`（可重复执行，仅供 AC-NFR-6 自测 / 性能验证）：向单项目（默认 R27001）插入 10,000 条 `已支付核销` 费用申请（`remark='perf-seed'`，金额较小如 `1.00`，分布在启用科目 / 不同月份）；脚本使用存储过程或 `WITH RECURSIVE`（需 `SET SESSION cte_max_recursion_depth = 20000`）生成序列，附带清理 SQL（`DELETE FROM expense_request WHERE remark='perf-seed'`）；在一次性测试库或演示后清理，避免污染演示结算数据。
+
+### 15.10 测试设计（自测步执行）
+
+| 层级 | 用例 |
+| --- | --- |
+| 单元测试 | `ReportServiceTest`：四维筛选组合（项目 / 科目 / 阶段 / 月份及其组合）只返回匹配行；指标公式与迭代 3 一致（预算额 + 调整累计 = 调整后预算；可用 = 调整后预算 − 占用 − 已发生）；执行率 4 位小数；阈值高亮（>1.00 高亮、=1.00 不高亮、自定义阈值生效）；调整后预算为 0 且已发生 >0 高亮；超支科目数统计；汇总合计；无数据空结果；非法阶段 / 月份 400；不存在项目 / 科目 404 |
+| 单元测试 | `SettlementServiceTest`：标记待结算（非 EWP → 409 `EWP_REQUIRED`；非法状态 → 409；成功 → `待结算` + 审计）；生成结算单（非待结算 → 409；预算总额 / 调整累计 / 实际发生 / 结余计算含负结余；明细覆盖全部科目；`project.status=已结算`；审计；重复生成 409）；重开（非已结算 / 非最新 409；成功 → `进行中` + 审计 `SETTLEMENT_REOPEN` 含 remark；结算行不被修改）；锁态下 `ensureNotLocked` 对 `待结算 / 已结算` 抛 409 `SETTLEMENT_LOCKED`，`进行中` 放行 |
+| 单元测试 | `BudgetVersionServiceTest` / `BudgetAdjustmentServiceTest`（扩展）：项目 `待结算 / 已结算` 时创建版本、保存明细、提交、批准、驳回与调整创建 / 提交 / 批准 / 驳回返回 409 `SETTLEMENT_LOCKED`；重开后恢复可用 |
+| 单元测试 | `AppConfigServiceTest`（扩展）：`executionRateThreshold` 读取 `1.00`、自定义值、缺失 / 非法 / ≤0 回退 1.00 |
+| 单元测试 | `ReportService` Excel 导出：Apache POI 读回工作簿断言表头 12 列与页面一致、金额数值与格式 `#,##0.00`、执行率 `0.00%`、高亮行填充 `#E6A23C`、合计与超支科目数行 |
+| MockMvc | `ReportControllerTest`：全部登录角色可访问 #43 / #44；参数校验 400 / 404；导出响应头 `Content-Type` 与 `Content-Disposition`、文件可被 POI 解析；`SettlementControllerTest`：非 PMO/ADMIN 403；标记待结算 / 生成 / 列表 / 详情 / 重开状态码与错误码；`PUT/DELETE /api/settlements/{id}` → 405；锁定时预算与调整写接口 409 |
+| 前端构建 | `npm ci && npm run build` 成功（含新页面 / 路由 / 菜单） |
+| 回归 | 迭代 1~3 既有 `mvn test` 全绿；FR-01 预算录入防重与会审、FR-02/03 余额与软提示、FR-04 调剂配对与审计检索接口回归抽查（AC-REG-1） |
+| 性能 | 执行 `scripts/perf/seed-10000-expenses.sql` 插入 10,000 条费用申请后，用 `curl -w '%{time_total}'` 测 `GET /api/balances` 与 `GET /api/reports/budget-execution` 响应时间，均 ≤ 3 秒；实测耗时与结果记录于 `docs/test-report.md`（AC-NFR-6） |
+| 文档 | `docs/openapi.yaml` 覆盖迭代 1~4 全部接口并与实现路径 / 方法一致；`docs/demo-guide.md` 含完整一键复现脚本；`README.md` 更新迭代 4 功能、启动、演示与性能脚本说明 |
+
+### 15.11 AC 映射
+
+| AC | 设计落点 | 验证方式 |
+| --- | --- | --- |
+| AC-05-1 按项目=R27001 + 科目=SAMPLE 筛选 → 仅返回该组合，执行率计算正确 | 15.4 BR-05-1；#43 筛选与口径；`ReportService` 行粒度项目×科目 | 调用 `GET /api/reports/budget-execution?projectId=R27001&subjectCode=SAMPLE`，`items` 长度 1 且 projectId/subjectCode 匹配；数值与迭代 3 演示一致（预算 100,000 / 占用 30,000 / 已发生 20,000 / 可用 50,000 / 执行率 0.2000） |
+| AC-05-2 导出 Excel 字段与页面一致、格式正确（两位小数、千分位） | 15.4 BR-05-3；#44；POI 样式；页面 12 列与导出 12 列一致 | 点击「导出 Excel」下载 `.xlsx`，打开核对表头 / 行数据与页面一致；金额单元格为两位小数千分位（`#,##0.00`），执行率为百分比（`0.00%`），高亮行填充 `#E6A23C` |
+| AC-05-3 手板科目构造执行率 120%（基线 ¥10,000，核销 ¥12,000）→ 报表高亮 | 15.4 BR-05-2；#43 `executionRate=1.2000 / highlight=true`；页面超阈值行 `#E6A23C`；Excel 高亮 + 超支标记 | 为 R27001 + TOOL_PROTO 录入基线 ¥10,000 并批准，提交费用申请 ¥12,000 并批准 → 支付核销；报表筛选 R27001 + TOOL_PROTO 显示执行率 120.00%、行高亮、超支科目数 1 |
+| AC-05-4 R27001 置 EWP、PMO 标记待结算 → 生成结算单，结余 = 调整后预算 − 实际发生，各科目明细齐全 | 15.3.1 表结构；15.4 BR-05-4；#46 / #47；`SettlementService` 汇总与 detail_json 全 14 科目 | `pmo` 将 R27001 `current_node=EWP` → 点击「标记待结算」→ 生成结算单；核对 `balance = budget_total + adjustment_total − actual_total`，结算详情列出全部 14 科目且数值与余额 / 报表口径一致 |
+| AC-05-5 结算后调整被拒并提示「需先重开结算」；重开留痕（audit_log）并恢复可调整 | 15.4 BR-05-5；#50；`SettlementService.ensureNotLocked` 接入预算与调整写接口；审计 `SETTLEMENT_REOPEN` | 结算后 `finance` 发起调整 → 409 `SETTLEMENT_LOCKED` 且 message 含「需先重开结算」；`pmo` 重开结算 → 项目 `status=进行中`；再次发起调整成功；`audit_log` 可查到 `SETTLEMENT_REOPEN` 记录（含项目 / 操作人 / 时间 / remark） |
+| AC-REG-1 FR-01~FR-04 回归 | 15.10 回归；既有测试保持全绿；迭代 4 仅在预算 / 调整写入口增加锁校验 | 执行容器内 `mvn test` 全绿；按 demo-guide 对 FR-01 预算录入防重与会审、FR-02/03 余额与软提示、FR-04 调剂配对与审计检索做页面 / 接口抽查并记录于 test-report |
+| AC-NFR-6 单项目 1 万条费用申请后余额与报表查询 ≤ 3 秒 | 15.9 造数脚本；15.10 性能；报表使用集合聚合 SQL + 既有 `(project_id, subject_code, status)` 索引，无 N+1 | 执行 `scripts/perf/seed-10000-expenses.sql` 后 `curl` 计时 `GET /api/balances`、`GET /api/reports/budget-execution`，记录实测耗时（≤ 3s）于 `docs/test-report.md` |
+
+### 15.12 里程碑与提交
+
+| 里程碑 | 内容 | 提交信息 |
+| --- | --- | --- |
+| 本轮设计 | `docs/design.md` 追加迭代 4 第 15 章并更新总设计头部 / 迭代路线 | `feat: add design docs` |
+| M1 | 四维报表 API（#43）、执行率高亮、Apache POI Excel 导出（#44）、报表页 `BudgetExecutionReportView`、汇总与高亮展示 | `feat: budget execution report with excel export` |
+| M2 | Flyway V6、`settlement` 实体 / 仓储、项目状态扩展、标记待结算 / 生成结算单 / 列表 / 详情 / 重开 API（#45~#50）、结算锁定（预算与调整写接口 409）、项目行锁、审计、结算页与明细 Drawer、项目表单状态扩展 | `feat: ewp settlement with budget lock` |
+| M3 | 全量回归（FR-01~FR-05）、性能造数脚本与实测、`docs/test-report.md`、`docs/acceptance.md`、`docs/demo-guide.md` 完整脚本、`README.md`、`docs/openapi.yaml` | `test: final regression report demo guide and api docs` |
+
+每个里程碑执行容器内 `mvn test` 与前端 `npm ci && npm run build`，提交（对应里程碑提交信息）并推送 `main`。自测步与验收步按 SDLC 分别提交 `docs/test-report.md` 与 `docs/acceptance.md`。
+
+### 15.13 迭代 4 假设
+
+1. 项目状态扩展：新增 `进行中`、`待结算`、`已结算`；`进行中` 允许在项目编辑中手动选择（及作为重开结算的恢复状态）；`待结算 / 已结算` 仅允许结算接口写入（手动 PUT 写入 → 400 `VALIDATION_ERROR`）；重开结算恢复 `status=进行中`（按工单原文，不恢复结算前状态）；项目处于 `待结算 / 已结算` 时 `PUT /api/projects/{id}` 返回 409 `SETTLEMENT_LOCKED`，冻结项目主数据避免绕过节点 / 状态约束。
+2. 标记待结算要求 `current_node=EWP` 且项目 `status ∈ {立项完成, 开发中, 进行中}`；`current_node` 通过既有项目编辑（ADMIN、PMO）设置为 `EWP`，不新增专门接口；不修改 R27001 种子节点。
+3. 报表行粒度为「项目 × 科目」；`phase / month` 筛选仅作用于预算基线切片（`budget_baseline.phase / month`），调整累计、占用、已发生为科目级全量（数据模型无阶段 / 月份字段，不拆分）；不传 `phase / month` 时报表口径与迭代 3 余额公式完全一致。该取舍确保 AC-05-1 / AC-05-3 在无阶段 / 月份筛选下的数值与迭代 3 一致。
+4. 执行率 = 已发生 ÷ 调整后预算，保留 4 位小数 `HALF_UP`；`adjustedBudget ≤ 0` 时 `executionRate=null`（页面 / Excel 显示 `—`），且 `incurred > 0` 时 `highlight=true`；高亮判定 `adjustedBudget > 0 && executionRate > threshold`；阈值实时读取 `report.execution_rate_threshold`，缺失 / 非法 / ≤0 回退 `1.00`；「超支科目数」= 报表结果中 `highlight=true` 的行数（行粒度为项目×科目）。
+5. Excel 导出列与页面表格完全一致（12 列：项目编号、项目名称、科目编码、科目名称、预算额、调整累计、调整后预算、占用、已发生、可用余额、执行率、超支标记）；金额两位小数千分位 `#,##0.00`，执行率 `0.00%`；高亮行整行填充警告色 `#E6A23C`；表格下方附合计行、超支科目数、执行率阈值；文件名 `budget-execution-report-yyyyMMdd-HHmmss.xlsx`。
+6. 结算口径：`budget_total` = 有效版本公司承担基线全量合计；`adjustment_total` = 已批准 delta 合计；`actual_total` = `已支付核销` 合计（与报表「已发生」同口径）；`balance = budget_total + adjustment_total − actual_total`（不扣减占用，可为负）；`detail_json` 覆盖全部 14 个科目，`occupied` 作为补充列展示但不参与结余；客户承担基线不纳入结算；无有效版本时预算类金额按 0 计算。
+7. 结算锁定范围：项目 `status IN ('待结算','已结算')` 时，预算版本写接口（#11~#16）、预算调整写接口（#22~#25）与项目编辑（#6）返回 409 `SETTLEMENT_LOCKED`「项目已锁定结算，需先重开结算」；费用申请接口（#32~#40）不锁定（工单范围仅要求预算与调整接口返回 409，便于结算后仍可处理在途费用）；所有读接口、余额、对账、报表不受影响。
+8. 结算单 append-only：不提供更新 / 删除接口（PUT/PATCH/DELETE → 405）与页面入口；重开结算不修改 `settlement` 行，只将项目状态置为 `进行中` 并写 `audit_log`（`SETTLEMENT_REOPEN` 含 `remark`）；同一项目重开后可再次生成新结算单，历史结算单保留；`effective` = 项目 `status='已结算'` 且为该项目最新 `settlement_id` 的结算单；仅当前生效结算单可重开（否则 409 `SETTLEMENT_NOT_ACTIVE`）；重开 `remark` 可选（0–500 字）。
+9. 标记待结算、生成结算单、重开结算均在事务内对项目行加悲观写锁（`SELECT ... FOR UPDATE`）串行化；并发重复生成时后到事务返回 409 `INVALID_STATUS_TRANSITION`；结算单生成失败整体回滚，不产生孤儿记录。
+10. 权限：执行报表查询与导出对全部登录角色开放；EWP 项目列表、结算单列表 / 详情、标记待结算、生成结算单、重开结算仅 ADMIN、PMO；结算页菜单 / 路由仅 ADMIN、PMO；页面「仅 PMO/ADMIN」与后端 `@PreAuthorize` 双重保证。
+11. 性能：AC-NFR-6 造数脚本 `scripts/perf/seed-10000-expenses.sql` 为可重复 SQL（插入 10,000 条 `已支付核销` 费用申请，`remark='perf-seed'`，附清理语句）；测试基于容器环境记录 `curl` 实测耗时；报表聚合使用集合查询避免 N+1，依赖既有索引 `idx_expense_project_subject_status` 与 `idx_budget_project_version`。
+12. 文档交付：M3 新增 `docs/openapi.yaml`（OpenAPI 3.0，覆盖迭代 1~4 接口）并更新 `README.md`、`docs/demo-guide.md`（完整一键复现脚本：报表筛选 / 导出、手板 120% 高亮、EWP 结算、锁定 409 与重开审计、FR-01~FR-04 回归抽查、性能造数与计时）；不向用户提问，其他假设在 `docs/acceptance.md` 记录。
