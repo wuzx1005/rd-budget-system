@@ -188,3 +188,205 @@ curl -s "http://localhost:8081/api/balances/drilldown?projectId=R27001&subjectCo
 ```
 
 - 口径核对：调整后预算 = 有效版本（已批准/已冻结）公司承担基线 + Σ已批准调整 delta；占用 = Σ（`提交待审` + `审批通过占用`）；已发生 = Σ（`已支付核销`）；可用 = 调整后预算 − 占用 − 已发生；客户承担仅展示。
+
+---
+
+# 迭代 4 演示指引（四维报表 + Excel 导出 + EWP 结算与锁定，FR-05 + 全量回归）
+
+> 前置：`docker compose up -d --build` 完成，Flyway 追加执行 `V6__settlement.sql`（`settlement` 表、项目状态扩展、`report.execution_rate_threshold=1.00`）。建议使用全新数据库或此前未产生 R27001 费用/结算数据的演示库。以下脚本以 `bash` + `curl` + `python3` 编写，`BASE=http://localhost:8081`；页面入口为 http://localhost:8080。
+
+## 1. 启动与迁移确认
+
+```bash
+docker compose up -d --build
+docker compose ps
+docker compose logs backend | grep -i flyway
+# 预期包含 "Migrating schema `rd_budget` to version 6 - settlement"
+
+docker compose exec -T mysql mysql -uroot -proot123 rd_budget -e \
+  "SHOW TABLES LIKE 'settlement'; SHOW INDEX FROM settlement; SELECT config_key, config_value FROM app_config WHERE config_key='report.execution_rate_threshold';"
+```
+
+## 2. 一键复现脚本（基线、费用、报表、导出、120% 高亮）
+
+```bash
+BASE=http://localhost:8081
+login() {
+  curl -s -X POST "$BASE/api/auth/login" -H 'Content-Type: application/json' \
+    -d "{\"username\":\"$1\",\"password\":\"$2\"}" |
+    python3 -c 'import sys,json; print(json.load(sys.stdin)["token"])'
+}
+ADMIN=$(login admin admin123)
+FINANCE=$(login finance 123456)
+FINLEAD=$(login finlead 123456)
+APPLICANT=$(login applicant 123456)
+PMO=$(login pmo 123456)
+
+# 2.1 准备 R27001 有效预算：SAMPLE ¥100,000、TOOL_PROTO ¥10,000（公司承担，KO-TR4，2026-01）
+VID=$(curl -s -X POST "$BASE/api/projects/R27001/budget-versions" \
+  -H "Authorization: Bearer $FINANCE" |
+  python3 -c 'import sys,json; print(json.load(sys.stdin)["id"])')
+curl -s -X PUT "$BASE/api/budget-versions/$VID/lines" \
+  -H "Authorization: Bearer $FINANCE" -H 'Content-Type: application/json' \
+  -d '{"month":"2026-01","bearParty":"公司承担","entries":[{"subjectCode":"SAMPLE","phase":"KO-TR4","amount":100000},{"subjectCode":"TOOL_PROTO","phase":"KO-TR4","amount":10000}]}' > /dev/null
+curl -s -X POST "$BASE/api/budget-versions/$VID/submit" -H "Authorization: Bearer $FINANCE" > /dev/null
+curl -s -X POST "$BASE/api/budget-versions/$VID/approve" \
+  -H "Authorization: Bearer $FINLEAD" -H 'Content-Type: application/json' -d '{}' > /dev/null
+
+# 2.2 准备费用数据（SAMPLE 占用 ¥30,000 + 已发生 ¥20,000；TOOL_PROTO 已发生 ¥12,000 构造 120%）
+expense_flow() { # project subject amount pay|nopay
+  RID=$(curl -s -X POST "$BASE/api/expense-requests" \
+    -H "Authorization: Bearer $APPLICANT" -H 'Content-Type: application/json' \
+    -d "{\"projectId\":\"$1\",\"subjectCode\":\"$2\",\"amount\":$3,\"dept\":\"研发部\",\"remark\":\"iter4-demo\"}" |
+    python3 -c 'import sys,json; print(json.load(sys.stdin)["requestId"])')
+  curl -s -X POST "$BASE/api/expense-requests/$RID/submit" -H "Authorization: Bearer $APPLICANT" > /dev/null
+  curl -s -X POST "$BASE/api/expense-requests/$RID/approve" \
+    -H "Authorization: Bearer $FINLEAD" -H 'Content-Type: application/json' -d '{}' > /dev/null
+  if [ "$4" = "pay" ]; then
+    curl -s -X POST "$BASE/api/expense-requests/$RID/pay" \
+      -H "Authorization: Bearer $FINLEAD" -H 'Content-Type: application/json' -d '{}' > /dev/null
+  fi
+  echo "$RID"
+}
+expense_flow R27001 SAMPLE 30000 nopay     # 提交 + 批准，保持占用 ¥30,000
+expense_flow R27001 SAMPLE 20000 pay       # 提交 + 批准 + 支付核销，已发生 ¥20,000
+expense_flow R27001 TOOL_PROTO 12000 pay   # 基线 ¥10,000 核销 ¥12,000 → 执行率 120%
+
+# 2.3 AC-05-1：R27001 + SAMPLE 筛选（预期预算额 100000、占用 30000、已发生 20000、可用 50000、执行率 0.2000）
+curl -s "$BASE/api/reports/budget-execution?projectId=R27001&subjectCode=SAMPLE" \
+  -H "Authorization: Bearer $ADMIN" | python3 -m json.tool
+
+# 2.4 AC-05-3：R27001 + TOOL_PROTO（预期 executionRate=1.2000、highlight=true、overBudgetSubjectCount=1）
+curl -s "$BASE/api/reports/budget-execution?projectId=R27001&subjectCode=TOOL_PROTO" \
+  -H "Authorization: Bearer $ADMIN" | python3 -m json.tool
+
+# 2.5 AC-05-2：导出 Excel（响应头为 xlsx 附件 + 时间戳文件名）
+curl -sS -D /tmp/budget-report.headers -o /tmp/budget-execution-report.xlsx \
+  "$BASE/api/reports/budget-execution/export?projectId=R27001&subjectCode=TOOL_PROTO" \
+  -H "Authorization: Bearer $ADMIN"
+grep -iE 'content-type|content-disposition' /tmp/budget-report.headers
+ls -l /tmp/budget-execution-report.xlsx
+```
+
+页面核对（任意登录角色，如 `admin / admin123`）：
+
+1. 菜单「执行报表」→ `/reports/execution`，筛选项目 R27001 + 科目 SAMPLE → 表格仅 1 行，预算额 ¥100,000.00、调整累计 ¥0.00、调整后预算 ¥100,000.00、占用 ¥30,000.00、已发生 ¥20,000.00、可用余额 ¥50,000.00、执行率 20.00%、超支标记「否」；
+2. 切换科目 TOOL_PROTO → 执行率 120.00%、超支标记「是」，该行高亮底色 `#E6A23C`（浅色背景 + 左侧色条），顶部「超支科目数」卡片为 1；
+3. 筛选阶段 `KO-TR4`、月份 `2026-01` 可组合查询，页面提示「阶段 / 月份仅作用于预算基线」；非法月份或阶段由接口返回 400；
+4. 点击「导出 Excel」下载 `budget-execution-report-yyyyMMdd-HHmmss.xlsx`：表头 12 列与页面一致（项目编号、项目名称、科目编码、科目名称、预算额、调整累计、调整后预算、占用、已发生、可用余额、执行率、超支标记），金额千分位两位小数（`#,##0.00`），执行率 `120.00%`，超支行整行填充 `#E6A23C`，下方含合计行、超支科目数、执行率阈值。
+
+## 3. EWP 结算、结算锁定与重开审计（AC-05-4、AC-05-5）
+
+```bash
+# 3.1 将 R27001 当前节点设为 EWP（使用 ADMIN 或 PMO）
+curl -s -X PUT "$BASE/api/projects/R27001" \
+  -H "Authorization: Bearer $PMO" -H 'Content-Type: application/json' \
+  -d '{"projectName":"R27001 智能终端研发项目","platform":"Android","projectLevel":"中等难度定制","customer":"华为","customerGrade":"A","charterDate":"2026-01-15","tr4Date":"2026-04-30","t0Date":"2026-07-31","tr5Date":"2026-09-30","ewpDate":"2026-12-31","currentNode":"EWP","status":"立项完成"}' > /dev/null
+
+# 3.2 PMO 标记待结算（进入预算锁定）；非 EWP 项目会返回 409 EWP_REQUIRED
+curl -s -X POST "$BASE/api/projects/R27001/mark-pending-settlement" \
+  -H "Authorization: Bearer $PMO" | python3 -m json.tool
+
+# 3.3 锁定验证：预算版本 / 调整 / 项目编辑写接口均返回 409 SETTLEMENT_LOCKED「项目已锁定结算，需先重开结算」
+curl -s -w '\nHTTP %{http_code}\n' -X POST "$BASE/api/projects/R27001/budget-versions" \
+  -H "Authorization: Bearer $FINANCE"
+curl -s -w '\nHTTP %{http_code}\n' -X POST "$BASE/api/budget-adjustments" \
+  -H "Authorization: Bearer $FINANCE" -H 'Content-Type: application/json' \
+  -d '{"projectId":"R27001","adjustType":"预算变更","subjectCode":"SAMPLE","delta":1000,"reason":"锁定验证","evidenceDoc":"EV-LOCK"}'
+curl -s -w '\nHTTP %{http_code}\n' -X PUT "$BASE/api/projects/R27001" \
+  -H "Authorization: Bearer $PMO" -H 'Content-Type: application/json' \
+  -d '{"projectName":"R27001 智能终端研发项目","platform":"Android","projectLevel":"中等难度定制","customer":"华为","customerGrade":"A","charterDate":"2026-01-15","tr4Date":"2026-04-30","t0Date":"2026-07-31","tr5Date":"2026-09-30","ewpDate":"2026-12-31","currentNode":"EWP","status":"立项完成"}'
+
+# 3.4 PMO 生成结算单（201）：budget_total=110000、adjustment_total=0、actual_total=32000、balance=78000；details 覆盖 14 个科目
+SETTLE_ID=$(curl -s -X POST "$BASE/api/projects/R27001/settlements" \
+  -H "Authorization: Bearer $PMO" |
+  python3 -c 'import sys,json; d=json.load(sys.stdin); print(d["settlementId"]); import sys as s; s.stderr.write("details="+str(len(d["details"]))+" budget="+str(d["budgetTotal"])+" actual="+str(d["actualTotal"])+" balance="+str(d["balance"])+" status="+d["projectStatus"]+" effective="+str(d["effective"])+"\n")')
+
+# 3.5 结算单列表 / 详情 / 只读方法校验（PUT/PATCH/DELETE → 405 METHOD_NOT_ALLOWED）
+curl -s "$BASE/api/settlements?projectId=R27001&page=1&size=10" -H "Authorization: Bearer $PMO" | python3 -m json.tool
+curl -s "$BASE/api/settlements/$SETTLE_ID" -H "Authorization: Bearer $PMO" | python3 -m json.tool
+curl -s -w '\nHTTP %{http_code}\n' -X DELETE "$BASE/api/settlements/$SETTLE_ID" -H "Authorization: Bearer $PMO"
+
+# 3.6 PMO 重开结算：项目恢复 status=进行中，结算行保留且 effective=false，审计 SETTLEMENT_REOPEN 含 remark
+curl -s -X POST "$BASE/api/settlements/$SETTLE_ID/reopen" \
+  -H "Authorization: Bearer $PMO" -H 'Content-Type: application/json' \
+  -d '{"remark":"演示重开：补充结算材料"}' | python3 -m json.tool
+```
+
+页面核对（`pmo / 123456` 或 `admin / admin123`）：
+
+1. 菜单「EWP 结算」→ `/settlements`，上方 EWP 项目列表显示 R27001（当前节点 EWP、状态待结算/已结算），点击「标记待结算」→ 确认后项目状态为「待结算」；
+2. 点击「生成结算单」→ 确认后弹出结算单明细 Drawer，展示预算总额 ¥110,000.00、调整累计 ¥0.00、调整后预算 ¥110,000.00、实际发生 ¥32,000.00、结余 ¥78,000.00，明细表列出全部 14 个科目（含占用补充列，不参与结余）；
+3. 结算后（项目「已结算」）尝试在「预算录入」保存或在「调整申请」提交新调整，接口返回 409 `SETTLEMENT_LOCKED` 与提示「项目已锁定结算，需先重开结算」；项目编辑页状态只读并提示到 EWP 结算页重开；
+4. 在结算记录列表点击「查看明细」核对只读详情，页面没有编辑/删除入口；点击「重开结算」填写说明并确认 → 成功提示「已重开结算，项目状态恢复为进行中」，记录生效状态变为「已重开」，项目状态恢复「进行中」；
+5. 其他角色（如 `finance`）访问 `/settlements` 无菜单入口，直接访问路由显示无权限；直接调用结算接口返回 403 `FORBIDDEN`。
+
+审计核对：
+
+```bash
+docker compose exec -T mysql mysql -uroot -proot123 rd_budget -e \
+  "SELECT action, entity_type, entity_id, operator, detail_json, created_at FROM audit_log WHERE action IN ('SETTLEMENT_PENDING','SETTLEMENT_CREATE','SETTLEMENT_REOPEN') ORDER BY id DESC;"
+```
+
+## 4. FR-01~FR-04 回归抽查（重开后）
+
+```bash
+# FR-02/03：实时余额与不足软提示（SAMPLE 可用 ¥50,000；申请 ¥60,000 提交后标记余额不足，再作废释放）
+curl -s "$BASE/api/balances?projectId=R27001&subjectCode=SAMPLE" -H "Authorization: Bearer $APPLICANT" | python3 -m json.tool
+INS_ID=$(curl -s -X POST "$BASE/api/expense-requests" \
+  -H "Authorization: Bearer $APPLICANT" -H 'Content-Type: application/json' \
+  -d '{"projectId":"R27001","subjectCode":"SAMPLE","amount":60000,"dept":"研发部","remark":"soft-check"}' |
+  python3 -c 'import sys,json; print(json.load(sys.stdin)["requestId"])')
+curl -s -X POST "$BASE/api/expense-requests/$INS_ID/submit" -H "Authorization: Bearer $APPLICANT" | python3 -m json.tool
+curl -s -X POST "$BASE/api/expense-requests/$INS_ID/void" \
+  -H "Authorization: Bearer $APPLICANT" -H 'Content-Type: application/json' -d '{"remark":"回归释放占用"}' > /dev/null
+
+# FR-01：重开后新建预算版本可保存；重复维度被拦截 400 DUPLICATE_DIMENSION
+NEW_VID=$(curl -s -X POST "$BASE/api/projects/R27001/budget-versions" \
+  -H "Authorization: Bearer $FINANCE" |
+  python3 -c 'import sys,json; print(json.load(sys.stdin)["id"])')
+curl -s -w '\nHTTP %{http_code}\n' -X PUT "$BASE/api/budget-versions/$NEW_VID/lines" \
+  -H "Authorization: Bearer $FINANCE" -H 'Content-Type: application/json' \
+  -d '{"month":"2026-02","bearParty":"公司承担","entries":[{"subjectCode":"TRAVEL","phase":"KO-TR4","amount":100},{"subjectCode":"TRAVEL","phase":"KO-TR4","amount":200}]}'
+
+# FR-04：重开后调整恢复可用；预算变更批准后调整累计生效，审计检索可见
+ADJ_ID=$(curl -s -X POST "$BASE/api/budget-adjustments" \
+  -H "Authorization: Bearer $FINANCE" -H 'Content-Type: application/json' \
+  -d '{"projectId":"R27001","adjustType":"预算变更","subjectCode":"SAMPLE","delta":1000,"reason":"重开后补充样机费","evidenceDoc":"EV-DEMO-4"}' |
+  python3 -c 'import sys,json; print(json.load(sys.stdin)["records"][0]["adjustId"])')
+curl -s -X POST "$BASE/api/budget-adjustments/$ADJ_ID/submit" -H "Authorization: Bearer $FINANCE" > /dev/null
+curl -s -X POST "$BASE/api/budget-adjustments/$ADJ_ID/approve" \
+  -H "Authorization: Bearer $FINLEAD" -H 'Content-Type: application/json' -d '{"remark":"同意"}' > /dev/null
+curl -s "$BASE/api/budget-adjustments?projectId=R27001&adjustType=预算变更" \
+  -H "Authorization: Bearer $AUDITOR" | python3 -m json.tool
+curl -s "$BASE/api/projects/R27001/reconciliation" -H "Authorization: Bearer $AUDITOR" | python3 -m json.tool
+curl -s -o /tmp/reconciliation.csv "$BASE/api/projects/R27001/reconciliation/export" -H "Authorization: Bearer $AUDITOR"
+head -5 /tmp/reconciliation.csv
+```
+
+页面抽查：预算录入重复维度提示拦截；费用申请提交 ¥60,000 时弹出「科目余额不足」Dialog（缺口 ¥10,000）并显示两条补救路径；审批页显示黄色缺口 Alert；审计检索可按 R27001 查到上述调整记录与前后金额；对账视图与 CSV 导出正常。
+
+## 5. 性能验证（AC-NFR-6，10,000 条费用申请）
+
+> 造数会向 R27001 写入 10,000 条 `remark='perf-seed'` 的已支付核销记录（合计 ¥10,000），请在演示结算前清理或使用独立测试库。
+
+```bash
+docker compose exec -T mysql mysql -uroot -proot123 rd_budget < scripts/perf/seed-10000-expenses.sql
+# 输出的 perf_seed_count 应为 10000
+
+curl -s -o /dev/null -w 'GET /api/balances: %{time_total}s\n' \
+  "$BASE/api/balances?projectId=R27001&subjectCode=SAMPLE" -H "Authorization: Bearer $ADMIN"
+curl -s -o /dev/null -w 'GET /api/reports/budget-execution: %{time_total}s\n' \
+  "$BASE/api/reports/budget-execution" -H "Authorization: Bearer $ADMIN"
+# 两者均应 ≤ 3s
+
+# 清理造数
+docker compose exec -T mysql mysql -uroot -proot123 rd_budget \
+  -e "DELETE FROM expense_request WHERE remark='perf-seed';"
+```
+
+## 6. 回归与结果核对摘要
+
+- 迭代 1~4 后端单元测试与 MockMvc 用例在容器内执行 `mvn test` 全绿，前端 `npm ci && npm run build` 成功；
+- 报表指标、Excel 导出（12 列、`#,##0.00`、`0.00%`、高亮 `#E6A23C`）、结算结余公式与 14 科目明细、锁定 409 与重开审计均按上文明细核对；
+- 完整测试记录与实测耗时见 `docs/test-report.md`，验收对照见 `docs/acceptance.md`，接口契约见 `docs/openapi.yaml`。

@@ -1,0 +1,1319 @@
+openapi: 3.0.3
+info:
+  title: 研发项目预算管理系统 API
+  version: 1.4.0
+  description: |
+    rd-budget-system 迭代 1~4 全部 HTTP 接口（Base URL `/api`）。
+    - 认证：除 `/api/health`、`/api/auth/login` 外均需 `Authorization: Bearer <JWT>`；
+    - 角色：ADMIN、FINANCE、FIN_LEAD、APPLICANT、PM、PMO、AUDITOR；
+    - 错误结构：`{ "code": "...", "message": "..." }`（400/401/403/404/405/409）；
+    - 分页结构：`{ "items": [], "total": 0, "page": 1, "size": 10 }`；
+    - 金额为 number 两位小数，时间为 ISO-8601；导出接口返回二进制文件流。
+servers:
+  - url: http://localhost:8081
+    description: 本地 Docker Compose 后端
+  - url: http://localhost:8080
+    description: 前端 nginx 反向代理
+tags:
+  - name: 基础
+  - name: 认证
+  - name: 项目与科目
+  - name: 预算基线
+  - name: 预算调整与对账
+  - name: 余额
+  - name: 费用申请
+  - name: 系统配置
+  - name: 四维报表
+  - name: EWP 结算
+security:
+  - bearerAuth: []
+paths:
+  /api/health:
+    get:
+      tags: [基础]
+      summary: 健康检查
+      security: []
+      responses:
+        '200':
+          description: UP
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: UP }
+  /api/auth/login:
+    post:
+      tags: [认证]
+      summary: 登录获取 JWT
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [username, password]
+              properties:
+                username: { type: string, example: admin }
+                password: { type: string, example: admin123 }
+      responses:
+        '200':
+          description: 登录成功
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  token: { type: string }
+                  tokenType: { type: string, example: Bearer }
+                  expiresIn: { type: integer, format: int64 }
+                  user: { $ref: '#/components/schemas/UserInfo' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /api/auth/me:
+    get:
+      tags: [认证]
+      summary: 当前登录用户信息
+      responses:
+        '200':
+          description: 用户信息
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/UserInfo' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /api/dashboard/summary:
+    get:
+      tags: [基础]
+      summary: 首页概览
+      responses:
+        '200':
+          description: 概览指标
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  projectCount: { type: integer }
+                  approvedBudgetTotal: { type: number }
+                  availableBalanceTotal: { type: number }
+                  pendingCount: { type: integer }
+  /api/projects:
+    get:
+      tags: [项目与科目]
+      summary: 项目分页列表
+      parameters:
+        - { name: keyword, in: query, schema: { type: string } }
+        - { name: status, in: query, schema: { type: string } }
+        - { name: page, in: query, schema: { type: integer, default: 1 } }
+        - { name: size, in: query, schema: { type: integer, default: 10 } }
+      responses:
+        '200':
+          description: 项目分页
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProjectPage' }
+    post:
+      tags: [项目与科目]
+      summary: 新建项目（ADMIN、PMO）
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ProjectRequest' }
+      responses:
+        '201':
+          description: 已创建
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Project' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/projects/{projectId}:
+    get:
+      tags: [项目与科目]
+      summary: 项目详情
+      parameters:
+        - { $ref: '#/components/parameters/ProjectId' }
+      responses:
+        '200':
+          description: 项目
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Project' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    put:
+      tags: [项目与科目]
+      summary: 更新项目（ADMIN、PMO）；项目处于待结算/已结算时返回 409 SETTLEMENT_LOCKED
+      parameters:
+        - { $ref: '#/components/parameters/ProjectId' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ProjectRequest' }
+      responses:
+        '200':
+          description: 更新后的项目
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Project' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/SettlementLocked' }
+    delete:
+      tags: [项目与科目]
+      summary: 删除项目（仅 ADMIN）
+      parameters:
+        - { $ref: '#/components/parameters/ProjectId' }
+      responses:
+        '204': { description: 已删除 }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: 存在关联数据或状态冲突 }
+  /api/projects/{projectId}/phase-months:
+    get:
+      tags: [项目与科目]
+      summary: 阶段-月份日历
+      parameters:
+        - { $ref: '#/components/parameters/ProjectId' }
+      responses:
+        '200':
+          description: 项目里程碑与各阶段月份
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/subjects:
+    get:
+      tags: [项目与科目]
+      summary: 科目字典（可按启用状态过滤）
+      parameters:
+        - { name: enabled, in: query, schema: { type: boolean } }
+      responses:
+        '200':
+          description: 科目列表
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Subject' }
+  /api/subjects/{subjectCode}/enabled:
+    patch:
+      tags: [项目与科目]
+      summary: 启用/停用科目（仅 ADMIN）
+      parameters:
+        - { name: subjectCode, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [enabled]
+              properties:
+                enabled: { type: boolean }
+      responses:
+        '200':
+          description: 更新后的科目
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Subject' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/projects/{projectId}/budget-versions:
+    get:
+      tags: [预算基线]
+      summary: 项目预算版本列表
+      parameters:
+        - { $ref: '#/components/parameters/ProjectId' }
+      responses:
+        '200':
+          description: 项目有效版本与版本列表
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+    post:
+      tags: [预算基线]
+      summary: 新建草稿预算版本（ADMIN、FINANCE、PM）；结算锁定返回 409 SETTLEMENT_LOCKED
+      parameters:
+        - { $ref: '#/components/parameters/ProjectId' }
+      responses:
+        '201':
+          description: 新建版本
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BudgetVersion' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/SettlementLocked' }
+  /api/budget-versions:
+    get:
+      tags: [预算基线]
+      summary: 会审/版本分页查询
+      parameters:
+        - { name: status, in: query, schema: { type: string, enum: [草稿, 会审中, 已批准, 已冻结] } }
+        - { name: page, in: query, schema: { type: integer, default: 1 } }
+        - { name: size, in: query, schema: { type: integer, default: 10 } }
+      responses:
+        '200':
+          description: 版本分页
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/PageMeta'
+                  - type: object
+                    properties:
+                      items:
+                        type: array
+                        items: { $ref: '#/components/schemas/BudgetVersion' }
+  /api/budget-versions/{id}:
+    get:
+      tags: [预算基线]
+      summary: 预算版本详情（含明细行）
+      parameters:
+        - { $ref: '#/components/parameters/VersionId' }
+      responses:
+        '200':
+          description: 版本详情
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BudgetVersion' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/budget-versions/{id}/lines:
+    put:
+      tags: [预算基线]
+      summary: 保存某月份+承担方的预算明细切片（ADMIN、FINANCE、PM）；结算锁定返回 409 SETTLEMENT_LOCKED
+      parameters:
+        - { $ref: '#/components/parameters/VersionId' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [month, bearParty, entries]
+              properties:
+                month: { type: string, example: '2026-01' }
+                bearParty: { type: string, enum: [公司承担, 客户承担] }
+                entries:
+                  type: array
+                  items:
+                    type: object
+                    required: [subjectCode, phase]
+                    properties:
+                      subjectCode: { type: string, example: SAMPLE }
+                      phase: { type: string, enum: [KO-TR4, TR4-T0, T0-TR5, TR5-维护] }
+                      amount: { type: number, nullable: true }
+      responses:
+        '200':
+          description: 保存后的版本详情
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BudgetVersion' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409':
+          description: 版本不可编辑或结算锁定（SETTLEMENT_LOCKED）
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+  /api/budget-versions/{id}/submit:
+    post:
+      tags: [预算基线]
+      summary: 提交预算版本会审（ADMIN、FINANCE、PM）；结算锁定返回 409 SETTLEMENT_LOCKED
+      parameters:
+        - { $ref: '#/components/parameters/VersionId' }
+      responses:
+        '200':
+          description: 已提交
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BudgetVersion' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/SettlementLocked' }
+  /api/budget-versions/{id}/approve:
+    post:
+      tags: [预算基线]
+      summary: 批准预算版本并冻结（ADMIN、FIN_LEAD）；结算锁定返回 409 SETTLEMENT_LOCKED
+      parameters:
+        - { $ref: '#/components/parameters/VersionId' }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                remark: { type: string }
+      responses:
+        '200':
+          description: 已批准
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BudgetVersion' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/SettlementLocked' }
+  /api/budget-versions/{id}/return:
+    post:
+      tags: [预算基线]
+      summary: 驳回到草稿（ADMIN、FIN_LEAD）；结算锁定返回 409 SETTLEMENT_LOCKED
+      parameters:
+        - { $ref: '#/components/parameters/VersionId' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [remark]
+              properties:
+                remark: { type: string, description: 驳回原因必填 }
+      responses:
+        '200':
+          description: 已退回
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BudgetVersion' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/SettlementLocked' }
+  /api/budget-adjustments:
+    post:
+      tags: [预算调整与对账]
+      summary: 创建调整（ADMIN、FINANCE、APPLICANT、FIN_LEAD）；结算锁定返回 409 SETTLEMENT_LOCKED
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateAdjustmentRequest' }
+      responses:
+        '201':
+          description: 调整组
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdjustmentGroup' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/SettlementLocked' }
+    get:
+      tags: [预算调整与对账]
+      summary: 调整/审计检索（ADMIN、FINANCE、APPLICANT、FIN_LEAD、AUDITOR）
+      parameters:
+        - { name: projectId, in: query, schema: { type: string } }
+        - { name: subjectCode, in: query, schema: { type: string } }
+        - { name: operator, in: query, schema: { type: string } }
+        - { name: adjustType, in: query, schema: { type: string, enum: [科目调剂, 基线修正, 预算变更, 科目调剂转出, 科目调剂转入] } }
+        - { name: status, in: query, schema: { type: string, enum: [草稿, 待审批, 已批准, 已驳回] } }
+        - { name: from, in: query, schema: { type: string, format: date } }
+        - { name: to, in: query, schema: { type: string, format: date } }
+        - { name: order, in: query, schema: { type: string } }
+        - { name: page, in: query, schema: { type: integer, default: 1 } }
+        - { name: size, in: query, schema: { type: integer, default: 10 } }
+      responses:
+        '200':
+          description: 调整记录分页
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/PageMeta'
+                  - type: object
+                    properties:
+                      items:
+                        type: array
+                        items: { $ref: '#/components/schemas/AdjustmentRecord' }
+  /api/budget-adjustments/{adjustId}:
+    get:
+      tags: [预算调整与对账]
+      summary: 调整组详情（ADMIN、FINANCE、APPLICANT、FIN_LEAD、AUDITOR）
+      parameters:
+        - { name: adjustId, in: path, required: true, schema: { type: integer, format: int64 } }
+      responses:
+        '200':
+          description: 调整组
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdjustmentGroup' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/budget-adjustments/{adjustId}/submit:
+    post:
+      tags: [预算调整与对账]
+      summary: 提交调整（ADMIN、FINANCE、APPLICANT、FIN_LEAD）；结算锁定返回 409 SETTLEMENT_LOCKED
+      parameters:
+        - { name: adjustId, in: path, required: true, schema: { type: integer, format: int64 } }
+      responses:
+        '200':
+          description: 已提交
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdjustmentGroup' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/SettlementLocked' }
+  /api/budget-adjustments/{adjustId}/approve:
+    post:
+      tags: [预算调整与对账]
+      summary: 批准调整（ADMIN、FIN_LEAD）；结算锁定返回 409 SETTLEMENT_LOCKED
+      parameters:
+        - { name: adjustId, in: path, required: true, schema: { type: integer, format: int64 } }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                remark: { type: string }
+      responses:
+        '200':
+          description: 已批准
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdjustmentGroup' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/SettlementLocked' }
+  /api/budget-adjustments/{adjustId}/reject:
+    post:
+      tags: [预算调整与对账]
+      summary: 驳回调整（ADMIN、FIN_LEAD）；结算锁定返回 409 SETTLEMENT_LOCKED
+      parameters:
+        - { name: adjustId, in: path, required: true, schema: { type: integer, format: int64 } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [remark]
+              properties:
+                remark: { type: string }
+      responses:
+        '200':
+          description: 已驳回
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdjustmentGroup' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/SettlementLocked' }
+  /api/projects/{projectId}/adjustment-baseline:
+    get:
+      tags: [预算调整与对账]
+      summary: 调整基线（ADMIN、FINANCE、APPLICANT、FIN_LEAD）
+      parameters:
+        - { $ref: '#/components/parameters/ProjectId' }
+      responses:
+        '200':
+          description: 基线及各科目可调拨上限
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+  /api/projects/{projectId}/reconciliation:
+    get:
+      tags: [预算调整与对账]
+      summary: 对账视图（ADMIN、FINANCE、FIN_LEAD、AUDITOR）
+      parameters:
+        - { $ref: '#/components/parameters/ProjectId' }
+      responses:
+        '200':
+          description: 对账明细与合计
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/projects/{projectId}/reconciliation/export:
+    get:
+      tags: [预算调整与对账]
+      summary: 对账 CSV 导出（ADMIN、FINANCE、FIN_LEAD、AUDITOR）
+      parameters:
+        - { $ref: '#/components/parameters/ProjectId' }
+      responses:
+        '200':
+          description: CSV 附件（含 BOM 与合计行）
+          content:
+            text/csv:
+              schema: { type: string, format: binary }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/balances:
+    get:
+      tags: [余额]
+      summary: 实时科目余额三要素（所有登录角色）
+      parameters:
+        - { name: projectId, in: query, required: true, schema: { type: string } }
+        - { name: subjectCode, in: query, required: true, schema: { type: string } }
+      responses:
+        '200':
+          description: 余额
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Balance' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/projects/{projectId}/balances:
+    get:
+      tags: [余额]
+      summary: 项目各科目余额（所有登录角色）
+      parameters:
+        - { $ref: '#/components/parameters/ProjectId' }
+      responses:
+        '200':
+          description: 项目余额列表
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+  /api/balances/drilldown:
+    get:
+      tags: [余额]
+      summary: 余额下钻明细（占用明细/核销明细）
+      parameters:
+        - { name: projectId, in: query, required: true, schema: { type: string } }
+        - { name: subjectCode, in: query, required: true, schema: { type: string } }
+      responses:
+        '200':
+          description: 下钻明细
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+  /api/expense-requests:
+    get:
+      tags: [费用申请]
+      summary: 费用申请分页查询（ADMIN、APPLICANT、FIN_LEAD、AUDITOR）
+      parameters:
+        - { name: projectId, in: query, schema: { type: string } }
+        - { name: subjectCode, in: query, schema: { type: string } }
+        - { name: status, in: query, schema: { type: string, enum: [草稿, 提交待审, 审批通过占用, 已支付核销, 已驳回, 已作废] } }
+        - { name: applicant, in: query, schema: { type: string } }
+        - { name: from, in: query, schema: { type: string, format: date } }
+        - { name: to, in: query, schema: { type: string, format: date } }
+        - { name: page, in: query, schema: { type: integer, default: 1 } }
+        - { name: size, in: query, schema: { type: integer, default: 10 } }
+      responses:
+        '200':
+          description: 费用申请分页
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/PageMeta'
+                  - type: object
+                    properties:
+                      items:
+                        type: array
+                        items: { $ref: '#/components/schemas/ExpenseRequest' }
+    post:
+      tags: [费用申请]
+      summary: 新建费用申请草稿（ADMIN、APPLICANT）
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ExpensePayload' }
+      responses:
+        '201':
+          description: 已创建
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ExpenseRequest' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/expense-requests/{requestId}:
+    get:
+      tags: [费用申请]
+      summary: 费用申请详情（ADMIN、APPLICANT、FIN_LEAD、AUDITOR）
+      parameters:
+        - { $ref: '#/components/parameters/RequestId' }
+      responses:
+        '200':
+          description: 详情（含余额、缺口、硬拦截开关）
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ExpenseDetail' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    put:
+      tags: [费用申请]
+      summary: 修改草稿（ADMIN、APPLICANT）
+      parameters:
+        - { $ref: '#/components/parameters/RequestId' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ExpensePayload' }
+      responses:
+        '200':
+          description: 更新后的详情
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ExpenseDetail' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/expense-requests/{requestId}/submit:
+    post:
+      tags: [费用申请]
+      summary: 提交费用申请（占用；硬拦截开启且不足返回 409 BALANCE_INSUFFICIENT）
+      parameters:
+        - { $ref: '#/components/parameters/RequestId' }
+      responses:
+        '200':
+          description: 已提交（含 insufficientFlag / insufficientLabel）
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ExpenseDetail' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { description: 余额不足硬拦截或状态冲突 }
+  /api/expense-requests/{requestId}/approve:
+    post:
+      tags: [费用申请]
+      summary: 审批通过（ADMIN、FIN_LEAD）
+      parameters:
+        - { $ref: '#/components/parameters/RequestId' }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RemarkBody' }
+      responses:
+        '200':
+          description: 已批准（审批通过占用）
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ExpenseDetail' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/expense-requests/{requestId}/reject:
+    post:
+      tags: [费用申请]
+      summary: 驳回（ADMIN、FIN_LEAD）
+      parameters:
+        - { $ref: '#/components/parameters/RequestId' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RemarkBody' }
+      responses:
+        '200':
+          description: 已驳回（释放占用）
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ExpenseDetail' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/expense-requests/{requestId}/void:
+    post:
+      tags: [费用申请]
+      summary: 作废（ADMIN、APPLICANT；释放占用）
+      parameters:
+        - { $ref: '#/components/parameters/RequestId' }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RemarkBody' }
+      responses:
+        '200':
+          description: 已作废
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ExpenseDetail' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/expense-requests/{requestId}/pay:
+    post:
+      tags: [费用申请]
+      summary: 支付核销（ADMIN、FIN_LEAD；审批通过占用 → 已支付核销）
+      parameters:
+        - { $ref: '#/components/parameters/RequestId' }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RemarkBody' }
+      responses:
+        '200':
+          description: 已支付核销
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ExpenseDetail' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/configs/balance-hard-block:
+    get:
+      tags: [系统配置]
+      summary: 读取余额不足硬拦截开关（所有登录角色）
+      responses:
+        '200':
+          description: 开关状态
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  key: { type: string, example: balance.hard_block_enabled }
+                  enabled: { type: boolean }
+    put:
+      tags: [系统配置]
+      summary: 更新余额不足硬拦截开关（仅 ADMIN，写 CONFIG_UPDATE 审计）
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [enabled]
+              properties:
+                enabled: { type: boolean }
+      responses:
+        '200':
+          description: 更新后的开关
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  key: { type: string }
+                  enabled: { type: boolean }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/reports/budget-execution:
+    get:
+      tags: [四维报表]
+      summary: 四维预算执行报表（所有登录角色）
+      description: |
+        筛选项目（projectId）、科目（subjectCode）、阶段（phase）、月份（month）均可选并可组合；
+        阶段/月份仅作用于有效版本公司承担预算基线切片，调整累计、占用、已发生为科目级全量。
+        行粒度项目×科目；执行率 = 已发生 ÷ 调整后预算（4 位小数 HALF_UP，调整后预算 ≤ 0 时为 null）；
+        highlight 判定：调整后预算 > 0 且执行率 > 阈值，或调整后预算 ≤ 0 且已发生 > 0；
+        超支科目数 = highlight 行数。非法阶段/月份 400 VALIDATION_ERROR，项目/科目不存在 404。
+      parameters:
+        - { name: projectId, in: query, schema: { type: string }, example: R27001 }
+        - { name: subjectCode, in: query, schema: { type: string }, example: TOOL_PROTO }
+        - { name: phase, in: query, schema: { type: string, enum: [KO-TR4, TR4-T0, T0-TR5, TR5-维护] } }
+        - { name: month, in: query, schema: { type: string, pattern: '^\d{4}-(0[1-9]|1[0-2])$' }, example: '2026-01' }
+      responses:
+        '200':
+          description: 报表响应
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReportResponse' }
+        '400':
+          description: 阶段或月份非法
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+              example:
+                code: VALIDATION_ERROR
+                message: 阶段不合法，仅支持 KO-TR4/TR4-T0/T0-TR5/TR5-维护
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/reports/budget-execution/export:
+    get:
+      tags: [四维报表]
+      summary: 导出预算执行报表 .xlsx（所有登录角色）
+      description: |
+        响应为 `application/vnd.openxmlformats-officedocument.spreadsheetml.sheet` 附件，
+        文件名 `budget-execution-report-yyyyMMdd-HHmmss.xlsx`；sheet「预算执行报表」，
+        12 列表头与页面一致，金额格式 `#,##0.00`，执行率 `0.00%` 或 `—`，超支标记 是/否，
+        高亮行填充 `#E6A23C`，下方附合计行、超支科目数、执行率阈值。
+      parameters:
+        - { name: projectId, in: query, schema: { type: string } }
+        - { name: subjectCode, in: query, schema: { type: string } }
+        - { name: phase, in: query, schema: { type: string, enum: [KO-TR4, TR4-T0, T0-TR5, TR5-维护] } }
+        - { name: month, in: query, schema: { type: string, pattern: '^\d{4}-(0[1-9]|1[0-2])$' } }
+      responses:
+        '200':
+          description: xlsx 二进制附件
+          headers:
+            Content-Disposition:
+              schema: { type: string }
+              example: attachment; filename="budget-execution-report-20261215-110000.xlsx"
+          content:
+            application/vnd.openxmlformats-officedocument.spreadsheetml.sheet:
+              schema: { type: string, format: binary }
+        '400':
+          description: 阶段或月份非法（JSON 错误）
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/settlements/ewp-projects:
+    get:
+      tags: [EWP 结算]
+      summary: EWP 项目列表（ADMIN、PMO；含最新结算摘要）
+      responses:
+        '200':
+          description: EWP 项目列表
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/EwpProject' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/projects/{projectId}/mark-pending-settlement:
+    post:
+      tags: [EWP 结算]
+      summary: 标记项目待结算（ADMIN、PMO；要求 current_node=EWP）
+      description: |
+        仅 `current_node=EWP` 且项目状态 ∈ {立项完成, 开发中, 进行中} 可标记；
+        成功后项目状态变为待结算（进入预算锁定）并写 SETTLEMENT_PENDING 审计。
+        错误：404 PROJECT_NOT_FOUND；409 EWP_REQUIRED「仅当前节点为 EWP 的项目可标记待结算」；
+        409 INVALID_STATUS_TRANSITION「仅进行中的项目可标记待结算」。
+      parameters:
+        - { $ref: '#/components/parameters/ProjectId' }
+      responses:
+        '200':
+          description: 更新后的项目
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Project' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: EWP_REQUIRED 或 INVALID_STATUS_TRANSITION }
+  /api/projects/{projectId}/settlements:
+    post:
+      tags: [EWP 结算]
+      summary: 生成结算单（ADMIN、PMO；要求项目状态待结算）
+      description: |
+        汇总有效预算版本公司承担基线、已批准调整、已支付核销，生成只读结算单并将项目状态置为已结算；
+        写 SETTLEMENT_CREATE 审计；detail_json 覆盖全部 14 科目。
+        错误：409 INVALID_STATUS_TRANSITION「仅待结算项目可生成结算单」；
+        409 EWP_REQUIRED「仅当前节点为 EWP 的项目可生成结算单」；404 PROJECT_NOT_FOUND。
+      parameters:
+        - { $ref: '#/components/parameters/ProjectId' }
+      responses:
+        '201':
+          description: 结算单详情
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SettlementDetail' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: INVALID_STATUS_TRANSITION 或 EWP_REQUIRED }
+  /api/settlements:
+    get:
+      tags: [EWP 结算]
+      summary: 结算单分页列表（ADMIN、PMO；可按项目筛选）
+      description: 按 createdAt DESC、settlementId DESC 排序；page 最小 1，size 范围 1~100。
+      parameters:
+        - { name: projectId, in: query, schema: { type: string } }
+        - { name: page, in: query, schema: { type: integer, default: 1 } }
+        - { name: size, in: query, schema: { type: integer, default: 10 } }
+      responses:
+        '200':
+          description: 结算单分页
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/PageMeta'
+                  - type: object
+                    properties:
+                      items:
+                        type: array
+                        items: { $ref: '#/components/schemas/SettlementSummary' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/settlements/{settlementId}:
+    get:
+      tags: [EWP 结算]
+      summary: 结算单只读详情（ADMIN、PMO）
+      parameters:
+        - { name: settlementId, in: path, required: true, schema: { type: integer, format: int64 } }
+      responses:
+        '200':
+          description: 结算单详情
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SettlementDetail' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404':
+          description: 结算单不存在（SETTLEMENT_NOT_FOUND「结算单不存在」）
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+  /api/settlements/{settlementId}/reopen:
+    post:
+      tags: [EWP 结算]
+      summary: 重开结算（ADMIN、PMO；项目恢复 status=进行中 并留痕）
+      description: |
+        remark 可选（0~500 字，空白归一为 null；超过 500 字返回 400 VALIDATION_ERROR「重开说明不超过 500 字」）。
+        仅当前生效结算单（项目已结算且为最新结算单）可重开；结算单行不被修改；
+        写 SETTLEMENT_REOPEN 审计（含 remark）；项目状态恢复为进行中。
+      parameters:
+        - { name: settlementId, in: path, required: true, schema: { type: integer, format: int64 } }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                remark: { type: string, maxLength: 500 }
+      responses:
+        '200':
+          description: 重开后的结算单详情（projectStatus=进行中，effective=false）
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SettlementDetail' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: INVALID_STATUS_TRANSITION「仅已结算项目可重开结算」或 SETTLEMENT_NOT_ACTIVE「仅当前生效结算单可重开」
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  parameters:
+    ProjectId:
+      name: projectId
+      in: path
+      required: true
+      schema: { type: string, example: R27001 }
+    VersionId:
+      name: id
+      in: path
+      required: true
+      schema: { type: integer, format: int64 }
+    RequestId:
+      name: requestId
+      in: path
+      required: true
+      schema: { type: integer, format: int64 }
+  responses:
+    ValidationError:
+      description: 参数校验失败或业务校验失败
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    Unauthorized:
+      description: 未登录或令牌无效
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              code: { type: string, example: UNAUTHORIZED }
+              message: { type: string }
+    Forbidden:
+      description: 无权限
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              code: { type: string, example: FORBIDDEN }
+              message: { type: string, example: 无权限 }
+    NotFound:
+      description: 资源不存在
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    SettlementLocked:
+      description: 项目已锁定结算，需先重开结算
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example:
+            code: SETTLEMENT_LOCKED
+            message: 项目已锁定结算，需先重开结算
+  schemas:
+    Error:
+      type: object
+      properties:
+        code: { type: string }
+        message: { type: string }
+    UserInfo:
+      type: object
+      properties:
+        id: { type: integer, format: int64 }
+        username: { type: string }
+        displayName: { type: string }
+        roleCode: { type: string, enum: [ADMIN, FINANCE, FIN_LEAD, APPLICANT, PM, PMO, AUDITOR] }
+    PageMeta:
+      type: object
+      properties:
+        total: { type: integer, format: int64 }
+        page: { type: integer }
+        size: { type: integer }
+    Project:
+      type: object
+      properties:
+        projectId: { type: string }
+        projectName: { type: string }
+        platform: { type: string }
+        projectLevel: { type: string }
+        customer: { type: string }
+        customerGrade: { type: string }
+        charterDate: { type: string, format: date, nullable: true }
+        tr4Date: { type: string, format: date, nullable: true }
+        t0Date: { type: string, format: date, nullable: true }
+        tr5Date: { type: string, format: date, nullable: true }
+        ewpDate: { type: string, format: date, nullable: true }
+        currentNode: { type: string }
+        status: { type: string, enum: [未立项, 立项中, 立项完成, 开发中, 进行中, 已结项, 待结算, 已结算] }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    ProjectPage:
+      allOf:
+        - $ref: '#/components/schemas/PageMeta'
+        - type: object
+          properties:
+            items:
+              type: array
+              items: { $ref: '#/components/schemas/Project' }
+    ProjectRequest:
+      type: object
+      required: [projectName, status]
+      properties:
+        projectId: { type: string, maxLength: 20, description: 仅新建时可选 }
+        projectName: { type: string }
+        platform: { type: string }
+        projectLevel: { type: string, enum: [新平台, 高难度定制, 中等难度定制, 低难度定制, 纯衍生] }
+        customer: { type: string }
+        customerGrade: { type: string, enum: [S, A, B, C, D] }
+        charterDate: { type: string, format: date }
+        tr4Date: { type: string, format: date }
+        t0Date: { type: string, format: date }
+        tr5Date: { type: string, format: date }
+        ewpDate: { type: string, format: date }
+        currentNode: { type: string, enum: [Charter, TR3, TR4, TR4a, TR5, TR6, EWP, 未立项] }
+        status:
+          type: string
+          enum: [未立项, 立项中, 立项完成, 开发中, 进行中, 已结项, 待结算, 已结算]
+          description: 手动写入 待结算/已结算 返回 400 VALIDATION_ERROR
+    Subject:
+      type: object
+      properties:
+        subjectCode: { type: string }
+        subjectName: { type: string }
+        category: { type: string }
+        ownerDept: { type: string }
+        budgetControllable: { type: boolean }
+        enabled: { type: boolean }
+    BudgetLine:
+      type: object
+      properties:
+        budgetId: { type: integer, format: int64 }
+        subjectCode: { type: string }
+        subjectName: { type: string }
+        phase: { type: string }
+        month: { type: string }
+        bearParty: { type: string }
+        amount: { type: number }
+    BudgetVersion:
+      type: object
+      properties:
+        id: { type: integer, format: int64 }
+        projectId: { type: string }
+        projectName: { type: string }
+        version: { type: integer }
+        versionLabel: { type: string }
+        status: { type: string, enum: [草稿, 会审中, 已批准, 已冻结] }
+        totalAmount: { type: number }
+        lineCount: { type: integer, format: int64 }
+        approvedBy: { type: string, nullable: true }
+        approvedAt: { type: string, format: date-time, nullable: true }
+        createdAt: { type: string, format: date-time }
+        lastReturnRemark: { type: string, nullable: true }
+        lines:
+          type: array
+          items: { $ref: '#/components/schemas/BudgetLine' }
+    CreateAdjustmentRequest:
+      type: object
+      required: [projectId, adjustType, reason]
+      properties:
+        projectId: { type: string }
+        adjustType: { type: string, enum: [科目调剂, 基线修正, 预算变更] }
+        subjectCode: { type: string, description: 基线修正/预算变更使用 }
+        fromSubjectCode: { type: string, description: 科目调剂转出科目 }
+        toSubjectCode: { type: string, description: 科目调剂转入科目 }
+        amount: { type: number, description: 科目调剂金额 }
+        delta: { type: number, description: 基线修正/预算变更增量 }
+        reason: { type: string }
+        evidenceDoc: { type: string }
+    AdjustmentRecord:
+      type: object
+      properties:
+        adjustId: { type: integer, format: int64 }
+        projectId: { type: string }
+        projectName: { type: string }
+        subjectCode: { type: string }
+        subjectName: { type: string }
+        adjustType: { type: string }
+        beforeAmount: { type: number }
+        afterAmount: { type: number }
+        delta: { type: number }
+        reason: { type: string }
+        evidenceDoc: { type: string }
+        pairGroup: { type: string, nullable: true }
+        status: { type: string, enum: [草稿, 待审批, 已批准, 已驳回] }
+        operator: { type: string }
+        operatedAt: { type: string, format: date-time }
+        approver: { type: string, nullable: true }
+        approvedAt: { type: string, format: date-time, nullable: true }
+        approvalRemark: { type: string, nullable: true }
+    AdjustmentGroup:
+      type: object
+      properties:
+        pairGroup: { type: string, nullable: true }
+        projectId: { type: string }
+        projectName: { type: string }
+        requestType: { type: string }
+        status: { type: string }
+        totalDelta: { type: number }
+        records:
+          type: array
+          items: { $ref: '#/components/schemas/AdjustmentRecord' }
+    Balance:
+      type: object
+      properties:
+        projectId: { type: string }
+        subjectCode: { type: string }
+        subjectName: { type: string }
+        version: { type: integer, nullable: true }
+        versionLabel: { type: string, nullable: true }
+        baseline: { type: number }
+        baselineCompany: { type: number }
+        adjustmentTotal: { type: number }
+        adjustedBudget: { type: number }
+        customerBaseline: { type: number }
+        occupied: { type: number }
+        incurred: { type: number }
+        used: { type: number }
+        available: { type: number }
+        overSpent: { type: number }
+        overSpentFlag: { type: boolean }
+    ExpensePayload:
+      type: object
+      required: [projectId, subjectCode, dept]
+      properties:
+        projectId: { type: string }
+        subjectCode: { type: string }
+        amount: { type: number }
+        dept: { type: string, maxLength: 50 }
+        remark: { type: string, maxLength: 500 }
+    RemarkBody:
+      type: object
+      properties:
+        remark: { type: string, maxLength: 500 }
+    ExpenseRequest:
+      type: object
+      properties:
+        requestId: { type: integer, format: int64 }
+        projectId: { type: string }
+        projectName: { type: string }
+        subjectCode: { type: string }
+        subjectName: { type: string }
+        amount: { type: number }
+        applicant: { type: string }
+        dept: { type: string }
+        status: { type: string, enum: [草稿, 提交待审, 审批通过占用, 已支付核销, 已驳回, 已作废] }
+        insufficientFlag: { type: boolean }
+        insufficientLabel: { type: string, nullable: true, example: 余额不足-待补救 }
+        remark: { type: string, nullable: true }
+        createdAt: { type: string, format: date-time }
+        approvedAt: { type: string, format: date-time, nullable: true }
+        paidAt: { type: string, format: date-time, nullable: true }
+        approver: { type: string, nullable: true }
+        paidBy: { type: string, nullable: true }
+        approvalRemark: { type: string, nullable: true }
+    ExpenseDetail:
+      allOf:
+        - $ref: '#/components/schemas/ExpenseRequest'
+        - type: object
+          properties:
+            balance: { $ref: '#/components/schemas/Balance' }
+            availableExcludingSelf: { type: number }
+            gap: { type: number }
+            hardBlockEnabled: { type: boolean }
+    ReportFilters:
+      type: object
+      properties:
+        projectId: { type: string, nullable: true }
+        subjectCode: { type: string, nullable: true }
+        phase: { type: string, nullable: true }
+        month: { type: string, nullable: true }
+    ReportSummary:
+      type: object
+      properties:
+        budgetTotal: { type: number }
+        adjustmentTotal: { type: number }
+        adjustedBudgetTotal: { type: number }
+        occupiedTotal: { type: number }
+        incurredTotal: { type: number }
+        availableTotal: { type: number }
+        overBudgetSubjectCount: { type: integer }
+    ReportItem:
+      type: object
+      properties:
+        projectId: { type: string }
+        projectName: { type: string }
+        subjectCode: { type: string }
+        subjectName: { type: string }
+        budgetAmount: { type: number }
+        adjustmentTotal: { type: number }
+        adjustedBudget: { type: number }
+        occupied: { type: number }
+        incurred: { type: number }
+        available: { type: number }
+        executionRate: { type: number, nullable: true, description: 4 位小数，调整后预算 ≤ 0 时为 null }
+        highlight: { type: boolean }
+    ReportResponse:
+      type: object
+      properties:
+        filters: { $ref: '#/components/schemas/ReportFilters' }
+        threshold: { type: number, example: 1.00 }
+        summary: { $ref: '#/components/schemas/ReportSummary' }
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/ReportItem' }
+    EwpProject:
+      type: object
+      properties:
+        projectId: { type: string }
+        projectName: { type: string }
+        currentNode: { type: string }
+        status: { type: string }
+        latestSettlementId: { type: integer, format: int64, nullable: true }
+        latestSettlementAt: { type: string, format: date-time, nullable: true }
+        latestBalance: { type: number, nullable: true }
+    SettlementDetailItem:
+      type: object
+      properties:
+        subjectCode: { type: string }
+        subjectName: { type: string }
+        budgetAmount: { type: number }
+        adjustmentTotal: { type: number }
+        adjustedBudget: { type: number }
+        occupied: { type: number, description: 补充列，不参与结余 }
+        actualTotal: { type: number }
+        balance: { type: number }
+    SettlementSummary:
+      type: object
+      properties:
+        settlementId: { type: integer, format: int64 }
+        projectId: { type: string }
+        projectName: { type: string }
+        budgetTotal: { type: number }
+        adjustmentTotal: { type: number }
+        adjustedBudgetTotal: { type: number }
+        actualTotal: { type: number }
+        balance: { type: number }
+        createdBy: { type: string }
+        createdAt: { type: string, format: date-time }
+        projectStatus: { type: string }
+        effective: { type: boolean }
+    SettlementDetail:
+      allOf:
+        - $ref: '#/components/schemas/SettlementSummary'
+        - type: object
+          properties:
+            details:
+              type: array
+              items: { $ref: '#/components/schemas/SettlementDetailItem' }
