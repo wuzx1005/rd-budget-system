@@ -69,6 +69,22 @@ public interface BudgetBaselineRepository extends JpaRepository<BudgetBaseline, 
             + "where v.projectId = b.projectId and v.version = b.version and v.status = '已批准'")
     BigDecimal sumApprovedTotal();
 
+    @Query("select b.projectId, b.subjectCode, coalesce(sum(b.amount), 0) from BudgetBaseline b "
+            + "where b.bearParty = :bearParty "
+            + "and b.version = (select max(v.version) from BudgetVersion v "
+            + "where v.projectId = b.projectId and v.status in :effectiveStatuses) "
+            + "and (:projectId is null or b.projectId = :projectId) "
+            + "and (:subjectCode is null or b.subjectCode = :subjectCode) "
+            + "and (:phase is null or b.phase = :phase) "
+            + "and (:month is null or b.month = :month) "
+            + "group by b.projectId, b.subjectCode")
+    List<Object[]> sumEffectiveBySubject(@Param("bearParty") String bearParty,
+                                         @Param("effectiveStatuses") List<String> effectiveStatuses,
+                                         @Param("projectId") String projectId,
+                                         @Param("subjectCode") String subjectCode,
+                                         @Param("phase") String phase,
+                                         @Param("month") String month);
+
     @Query("select coalesce(sum(b.amount), 0) from BudgetBaseline b, BudgetVersion v "
             + "where v.projectId = b.projectId and v.version = b.version and v.status in :statuses "
             + "and b.bearParty = :bearParty")

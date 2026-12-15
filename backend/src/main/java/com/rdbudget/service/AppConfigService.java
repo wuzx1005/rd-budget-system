@@ -17,6 +17,8 @@ public class AppConfigService {
     public static final BigDecimal DEFAULT_TRANSFER_CAP_RATIO = new BigDecimal("0.20");
     public static final String HARD_BLOCK_KEY = "balance.hard_block_enabled";
     public static final String HARD_BLOCK_DESCRIPTION = "余额不足硬拦截开关（迭代3生效）";
+    public static final String EXECUTION_RATE_THRESHOLD_KEY = "report.execution_rate_threshold";
+    public static final BigDecimal DEFAULT_EXECUTION_RATE_THRESHOLD = new BigDecimal("1.00");
 
     private final AppConfigRepository appConfigRepository;
     private final AuditService auditService;
@@ -33,6 +35,13 @@ public class AppConfigService {
                         && ratio.signum() > 0
                         && ratio.compareTo(BigDecimal.ONE) <= 0)
                 .orElse(DEFAULT_TRANSFER_CAP_RATIO);
+    }
+
+    public BigDecimal executionRateThreshold() {
+        return appConfigRepository.findById(EXECUTION_RATE_THRESHOLD_KEY)
+                .map(config -> parseDecimal(config.getConfigValue()))
+                .filter(value -> value != null && value.signum() > 0)
+                .orElse(DEFAULT_EXECUTION_RATE_THRESHOLD);
     }
 
     public boolean hardBlockEnabled() {
@@ -71,6 +80,17 @@ public class AppConfigService {
     }
 
     private BigDecimal parseRatio(String value) {
+        try {
+            return new BigDecimal(value.trim());
+        } catch (Exception ex) {
+            return null;
+        }
+    }
+
+    private BigDecimal parseDecimal(String value) {
+        if (value == null) {
+            return null;
+        }
         try {
             return new BigDecimal(value.trim());
         } catch (Exception ex) {

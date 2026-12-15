@@ -32,4 +32,13 @@ public interface BudgetAdjustmentRepository
 
     @Query("select coalesce(sum(a.delta), 0) from BudgetAdjustment a where a.status = :status")
     BigDecimal sumDeltaByStatus(@Param("status") String status);
+
+    @Query("select a.projectId, a.subjectCode, coalesce(sum(a.delta), 0) from BudgetAdjustment a "
+            + "where a.status = :status "
+            + "and (:projectId is null or a.projectId = :projectId) "
+            + "and (:subjectCode is null or a.subjectCode = :subjectCode) "
+            + "group by a.projectId, a.subjectCode")
+    List<Object[]> sumDeltaByProjectAndSubject(@Param("projectId") String projectId,
+                                               @Param("subjectCode") String subjectCode,
+                                               @Param("status") String status);
 }

@@ -9,6 +9,13 @@ export function formatAmount(value) {
   })
 }
 
+export function formatRate(rate) {
+  if (rate === null || rate === undefined || Number.isNaN(Number(rate))) {
+    return '—'
+  }
+  return `${(Number(rate) * 100).toFixed(2)}%`
+}
+
 export function formatDateTime(value) {
   if (!value) {
     return '—'
@@ -30,7 +37,10 @@ export const PROJECT_STATUS_TYPES = {
   立项中: 'warning',
   立项完成: 'success',
   开发中: 'primary',
-  已结项: 'info'
+  进行中: 'primary',
+  已结项: 'info',
+  待结算: 'warning',
+  已结算: 'success'
 }
 
 export function budgetStatusType(status) {
